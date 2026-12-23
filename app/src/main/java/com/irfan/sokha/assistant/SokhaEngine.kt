@@ -25,7 +25,10 @@ import com.irfan.sokha.memory.MemoryPolicy
 import com.irfan.sokha.chat.ChatHistoryStore
 import com.irfan.sokha.memory.MemoryStore
 import com.irfan.sokha.macro.MacroStore
+import android.net.Uri
 import com.irfan.sokha.video.VideoCommandParser
+import com.irfan.sokha.video.VideoEditFlow
+import com.irfan.sokha.video.VideoEditPlan
 import com.irfan.sokha.voice.Emotion
 import com.irfan.sokha.voice.EmotionPolicy
 import com.irfan.sokha.perf.LightModePolicy
@@ -108,6 +111,8 @@ class SokhaEngine private constructor(private val app: Application) {
     val appTriggerStore by lazy { AppTriggerStore(app) }
     val appPermissionStore by lazy { AppPermissionStore(app) }
     val macroStore by lazy { MacroStore(app) }
+    private var pendingVideoInstruction: String? = null
+    private var pendingVideoPlan: VideoEditPlan? = null
     val chatHistoryStore = ChatHistoryStore(app)
 
     init {
@@ -416,10 +421,26 @@ class SokhaEngine private constructor(private val app: Application) {
 
         addMessage(Role.USER, text)
 
-        // Stage 5 wiring: video, macro and call commands take priority over offline/Gemini.
-        val videoCmd = VideoCommandParser.parse(text)
-        if (videoCmd != null) {
-            speakThenListen(tr("ভিডিও এডিট: $videoCmd", "Video edit: $videoCmd"))
+        // Stage 6: Sokha does video editing itself (hands-off), no teaching/macros.
+        val pendingInstr = pendingVideoInstruction
+        if (pendingInstr != null) {
+            pendingVideoInstruction = null
+            val combined = "$pendingInstr $text"
+            val p = VideoCommandParser.parsePlan(combined)
+            if (p != null && !p.needsQuestion) {
+                addMessage(Role.USER, text)
+                runVideoPlan(p, gen)
+                return
+            }
+        }
+        val videoPlan = VideoCommandParser.parsePlan(text)
+        if (videoPlan != null) {
+            if (videoPlan.needsQuestion) {
+                pendingVideoInstruction = text
+                speakThenListen(videoPlan.question ?: tr("আরও তথ্য দিন।", "Please give more details."))
+                return
+            }
+            runVideoPlan(videoPlan, gen)
             return
         }
         val macro = macroStore.find(text)
@@ -541,6 +562,33 @@ class SokhaEngine private constructor(private val app: Application) {
     /** Runs a command while a session is already active (for example a tapped task notification). */
     fun runExternalCommand(command: String) {
         injectCommand(command)
+    }
+
+    /** Called by the UI after the user picks a video for a hands-off edit. */
+    fun onVideoPicked(uri: Uri) {
+        val plan = pendingVideoPlan ?: return
+        pendingVideoPlan = null
+        scope.launch {
+            _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+            val flow = VideoEditFlow(app)
+            val out = flow.runPlan(uri, plan) { p ->
+                // progress is reported via chat not state; keep light.
+            }
+            if (out != null) {
+                addMessage(Role.SOKHA, tr("সম্পন্ন: ${out.absolutePath}", "Done: ${out.absolutePath}"))
+                speakThenListen(tr("এডিট শেষ। ফাইল: ${out.name}", "Edit done. File: ${out.name}"))
+            } else {
+                addMessage(Role.SOKHA, tr("এডিট ব্যর্থ হয়েছে।", "Edit failed."))
+                speakThenListen(tr("এডিট ব্যর্থ।", "Edit failed."))
+            }
+        }
+    }
+
+    private fun runVideoPlan(plan: VideoEditPlan, gen: Long) {
+        if (gen != generation || !_state.value.sessionActive) return
+        pendingVideoPlan = plan
+        addMessage(Role.SOKHA, tr("প্ল্যান: ${plan.summary}", "Plan: ${plan.summary}"))
+        speakThenListen(tr("ভিডিও বাছুন, তারপর নিজে এডিট করব।", "Pick a video, then I will edit it myself."))
     }
 
     private fun injectCommand(text: String) {

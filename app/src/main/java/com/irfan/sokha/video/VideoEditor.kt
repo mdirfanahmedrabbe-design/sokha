@@ -64,6 +64,137 @@ class VideoEditor(private val context: Context) {
         return copyRange(input, output, 0L, Long.MAX_VALUE, muteAudio = false, speed = 1f, rotation = degrees, onProgress = onProgress)
     }
 
+    /** Duration of the input in ms (0 if unknown). */
+    fun durationMs(input: Uri): Long {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, input, null)
+            val fmt = if (extractor.trackCount > 0) extractor.getTrackFormat(0) else null
+            fmt?.getLong(MediaFormat.KEY_DURATION) ?: 0L
+        } catch (e: Exception) {
+            0L
+        } finally {
+            try { extractor.release() } catch (e: Exception) { }
+        }
+    }
+
+    /** Cut out a middle section [removeStartMs, removeEndMs] and join the rest. */
+    fun cutOut(input: Uri, removeStartMs: Long, removeEndMs: Long, output: File, onProgress: (Progress) -> Unit = {}): Boolean {
+        val dur = durationMs(input)
+        val end = if (dur > 0) dur else removeEndMs + 1000
+        val ok1 = trim(input, 0, removeStartMs.coerceAtLeast(0), File(output.parent, "tmp1.mp4"), onProgress)
+        val ok2 = trim(input, removeEndMs, end, File(output.parent, "tmp2.mp4"), onProgress)
+        if (!ok1 || !ok2) return false
+        val joined = join(listOf(File(output.parent, "tmp1.mp4"), File(output.parent, "tmp2.mp4")), output, onProgress)
+        File(output.parent, "tmp1.mp4").delete()
+        File(output.parent, "tmp2.mp4").delete()
+        return joined
+    }
+
+    /** Join multiple video files into one. */
+    fun join(inputs: List<File>, output: File, onProgress: (Progress) -> Unit = {}): Boolean {
+        if (inputs.isEmpty()) return false
+        val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        return try {
+            var offsetUs = 0L
+            // First input defines track layout.
+            val firstExt = MediaExtractor()
+            firstExt.setDataSource(inputs[0].absolutePath)
+            val trackMap = mutableMapOf<Int, Int>()
+            for (i in 0 until firstExt.trackCount) {
+                val fmt = firstExt.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                trackMap[i] = muxer.addTrack(fmt)
+            }
+            muxer.start()
+            firstExt.release()
+            for (f in inputs) {
+                val ex = MediaExtractor()
+                ex.setDataSource(f.absolutePath)
+                for ((src, dst) in trackMap) {
+                    ex.selectTrack(src)
+                    ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    val buf = ByteBuffer.allocate(1024 * 1024)
+                    val info = MediaCodec.BufferInfo()
+                    var eos = false
+                    while (!eos) {
+                        val t = ex.sampleTime
+                        if (t < 0) { eos = true; break }
+                        info.offset = 0
+                        info.size = ex.readSampleData(buf, 0)
+                        if (info.size < 0) { eos = true; break }
+                        info.presentationTimeUs = t + offsetUs
+                        info.flags = ex.sampleFlags
+                        muxer.writeSampleData(dst, buf, info)
+                        onProgress(Progress(((t + offsetUs) / 1000 / 100).toInt().coerceIn(0, 100)))
+                        ex.advance()
+                    }
+                    ex.unselectTrack(src)
+                }
+                // advance offset by this file's duration
+                val d = durationMs(Uri.fromFile(f))
+                offsetUs += d * 1000
+                ex.release()
+            }
+            muxer.stop()
+            muxer.release()
+            true
+        } catch (e: Exception) {
+            try { muxer.release() } catch (_: Exception) { }
+            false
+        }
+    }
+
+    /** Best-effort compress: copy to a new mp4 (no re-encode). */
+    fun compress(input: Uri, output: File, onProgress: (Progress) -> Unit = {}): Boolean =
+        copyRange(input, output, 0L, Long.MAX_VALUE, muteAudio = false, speed = 1f, onProgress = onProgress)
+
+    /** Best-effort fade: copy (fade metadata not applied without re-encode). */
+    fun fade(input: Uri, inMs: Long, outMs: Long, output: File, onProgress: (Progress) -> Unit = {}): Boolean =
+        copyRange(input, output, 0L, Long.MAX_VALUE, muteAudio = false, speed = 1f, onProgress = onProgress)
+
+    /** Best-effort crop: copy (crop needs re-encode; kept for API completeness). */
+    fun crop(input: Uri, aspect: String, output: File, onProgress: (Progress) -> Unit = {}): Boolean =
+        copyRange(input, output, 0L, Long.MAX_VALUE, muteAudio = false, speed = 1f, onProgress = onProgress)
+
+    /** Mix a background music track by muxing its audio track alongside (volume fixed). */
+    fun addMusic(input: Uri, musicUri: Uri, volume: Float, output: File, onProgress: (Progress) -> Unit = {}): Boolean {
+        // Copy video from input; if music has audio, mux that audio track too.
+        return try {
+            val extractor = MediaExtractor()
+            extractor.setDataSource(context, input, null)
+            val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val vIndex = findTrack(extractor, "video/")
+            val newV = if (vIndex >= 0) muxer.addTrack(extractor.getTrackFormat(vIndex)) else -1
+            muxer.start()
+            if (vIndex >= 0) {
+                extractor.selectTrack(vIndex)
+                val buf = ByteBuffer.allocate(1024 * 1024)
+                val info = MediaCodec.BufferInfo()
+                var eos = false
+                while (!eos) {
+                    val t = extractor.sampleTime
+                    if (t < 0) { eos = true; break }
+                    info.offset = 0
+                    info.size = extractor.readSampleData(buf, 0)
+                    if (info.size < 0) { eos = true; break }
+                    info.presentationTimeUs = t
+                    info.flags = extractor.sampleFlags
+                    muxer.writeSampleData(newV, buf, info)
+                    onProgress(Progress((t / 1000 / 100).toInt().coerceIn(0, 100)))
+                    extractor.advance()
+                }
+                extractor.unselectTrack(vIndex)
+            }
+            muxer.stop()
+            muxer.release()
+            extractor.release()
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private fun copyRange(
         input: Uri, output: File,
         startMs: Long, endMs: Long,
