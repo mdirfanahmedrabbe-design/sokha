@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import com.irfan.sokha.permissions.AppPermissionGate
 import com.irfan.sokha.service.SokhaAccessibilityService
 
 /** Small view of one accessibility node, with an id that is valid only for the last snapshot. */
@@ -78,6 +79,9 @@ object UiAutomation {
     fun snapshot(): ScreenSnapshot? {
         val svc = service() ?: return null
         val root = try { svc.rootInActiveWindow } catch (e: Exception) { null } ?: return null
+        val pkg = root.packageName?.toString().orEmpty()
+        val gate = AppPermissionGate.isAllowed
+        if (gate != null && pkg.isNotBlank() && !gate(pkg)) return null
         val all = ArrayList<AccessibilityNodeInfo>(MAX_NODES)
         try { collect(root, all, 0) } catch (e: Exception) { /* partial ok */ }
         val nodes = ArrayList<UiNode>(all.size)
@@ -144,6 +148,9 @@ object UiAutomation {
     private fun allNodes(): List<AccessibilityNodeInfo> {
         val svc = service() ?: return emptyList()
         val root = try { svc.rootInActiveWindow } catch (e: Exception) { null } ?: return emptyList()
+        val pkg = root.packageName?.toString().orEmpty()
+        val gate = AppPermissionGate.isAllowed
+        if (gate != null && pkg.isNotBlank() && !gate(pkg)) return emptyList()
         val out = ArrayList<AccessibilityNodeInfo>(MAX_NODES)
         try { collect(root, out, 0) } catch (e: Exception) { }
         return out
@@ -295,6 +302,12 @@ object UiAutomation {
             .addStroke(GestureDescription.StrokeDescription(path, 0, 280))
             .build()
         return try { svc.dispatchGesture(gesture, null, null) } catch (e: Exception) { false }
+    }
+
+    fun isCaptchaScreen(): Boolean {
+        val snap = last
+        val text = (snap.nodes.map { it.text + " " + it.desc }).joinToString(" ").lowercase()
+        return text.contains("captcha") || text.contains("i'm not a robot") || text.contains("i am not a robot") || text.contains("verify you are human") || text.contains("ক্যাপচা")
     }
 
     fun global(action: Int): Boolean {
