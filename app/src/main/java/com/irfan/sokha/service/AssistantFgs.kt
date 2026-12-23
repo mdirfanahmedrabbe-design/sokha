@@ -37,10 +37,11 @@ class AssistantFgs : Service() {
         }
 
         fun stop(context: Context) {
+            // stopService always works, even from the background. onDestroy removes the notification.
             try {
-                context.startService(Intent(context, AssistantFgs::class.java).setAction(ACTION_STOP))
+                context.stopService(Intent(context, AssistantFgs::class.java))
             } catch (e: Exception) {
-                // Service already gone or background start blocked: nothing to do.
+                // Service already gone: nothing to do.
             }
         }
     }
