@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.irfan.sokha.R
+import com.irfan.sokha.assistant.AgentLoopPolicy
 import com.irfan.sokha.assistant.AssistantUiState
 import com.irfan.sokha.assistant.ChatMessage
 import com.irfan.sokha.assistant.OfflineCommandParser
@@ -171,6 +172,15 @@ fun HomeScreen(
                     lang = lang,
                     onYes = { engine.confirmPending(true) },
                     onNo = { engine.confirmPending(false) },
+                )
+            }
+            if (state.sessionActive && state.phase == Phase.THINKING && state.step > 0) {
+                Text(
+                    text = AgentLoopPolicy.progressLabel(state.step, lang),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
             Text(
