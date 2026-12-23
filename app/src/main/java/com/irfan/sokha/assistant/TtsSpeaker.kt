@@ -3,6 +3,9 @@ package com.irfan.sokha.assistant
 import android.content.Context
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import com.irfan.sokha.voice.Emotion
+import com.irfan.sokha.voice.EmotionPolicy
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
@@ -69,7 +72,9 @@ class TtsSpeaker(private val context: Context) {
     private fun applyLocale(t: TextToSpeech, languageTag: String) {
         if (languageTag == lastLocaleTag) return
         val locale = if (languageTag.startsWith("bn")) {
-            bnLocale() ?: Locale("en", "IN").let { if (isAvailable(t, it)) it else Locale.US }
+            val v = bestBnVoice(t)
+            if (v != null) { try { t.voice = v } catch (e: Exception) { } ; v.locale }
+            else bnLocale() ?: Locale("en", "IN").let { if (isAvailable(t, it)) it else Locale.US }
         } else {
             if (isAvailable(t, Locale.US)) Locale.US else Locale.UK
         }
@@ -77,26 +82,36 @@ class TtsSpeaker(private val context: Context) {
         lastLocaleTag = languageTag
     }
 
+    private fun bestBnVoice(t: TextToSpeech): Voice? = try {
+        t.voices?.filter { it.locale.language == "bn" }?.maxByOrNull { it.quality }
+    } catch (e: Exception) { null }
+
     private fun isAvailable(t: TextToSpeech, loc: Locale): Boolean = try {
         t.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE
     } catch (e: Exception) { false }
 
     /** Speaks [text]. [onDone] is always called once, even on error or missing TTS engine. */
-    fun speak(text: String, languageTag: String, onDone: () -> Unit) {
+    fun speak(text: String, languageTag: String, onDone: () -> Unit) = speak(text, languageTag, Emotion.CALM, onDone)
+
+    fun speak(text: String, languageTag: String, emotion: Emotion, onDone: () -> Unit) {
         if (!ready) {
-            pendingSpeak = { speak(text, languageTag, onDone) }
+            pendingSpeak = { speak(text, languageTag, emotion, onDone) }
             initIfNeeded { }
             return
         }
         val t = tts
         if (t == null) { onDone(); return }
         applyLocale(t, languageTag)
+        val style = EmotionPolicy.style(emotion)
+        try { t.setSpeechRate(style.speechRate) } catch (e: Exception) { }
+        try { t.setPitch(style.pitch) } catch (e: Exception) { }
         val id = "sokha-" + ids.incrementAndGet()
         currentId = id
         currentDone = onDone
         val params = Bundle()
         val result = try {
-            t.speak(text, TextToSpeech.QUEUE_FLUSH, params, id)
+            if (style.pauseMs > 0) t.playSilentUtterance(style.pauseMs.toLong(), TextToSpeech.QUEUE_FLUSH, "pause-$id")
+            t.speak(text, TextToSpeech.QUEUE_ADD, params, id)
         } catch (e: Exception) {
             TextToSpeech.ERROR
         }
