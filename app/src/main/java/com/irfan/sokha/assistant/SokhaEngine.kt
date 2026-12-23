@@ -13,8 +13,19 @@ import com.irfan.sokha.ai.GeminiClient
 import com.irfan.sokha.ai.HistoryPolicy
 import com.irfan.sokha.ai.KeyRotation
 import com.irfan.sokha.ai.PromptBuilder
+import com.irfan.sokha.apps.AppTriggerPolicy
+import com.irfan.sokha.apps.AppTriggerStore
+import com.irfan.sokha.apps.CustomApp
+import com.irfan.sokha.apps.PlannedStep
+import com.irfan.sokha.instructions.InstructionStore
+import com.irfan.sokha.memory.MemoryPolicy
+import com.irfan.sokha.memory.MemoryStore
 import com.irfan.sokha.perf.LightModePolicy
 import com.irfan.sokha.data.SokhaPrefs
+import com.irfan.sokha.schedule.ParsedSchedule
+import com.irfan.sokha.schedule.ScheduleParser
+import com.irfan.sokha.schedule.ScheduleScheduler
+import com.irfan.sokha.schedule.ScheduleStore
 import com.irfan.sokha.service.AssistantFgs
 import com.irfan.sokha.service.StopOverlay
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +57,9 @@ data class AssistantUiState(
     val sessionEndsAtMs: Long = 0L,
     val pendingConfirm: PendingConfirm? = null,
     val languageTag: String = "bn-BD",
+    /** Current agent step (1..stepTotal) while thinking, 0 when idle. Shown as "ধাপ ১/৫". */
+    val step: Int = 0,
+    val stepTotal: Int = AgentLoopPolicy.MAX_STEPS,
 )
 
 /**
@@ -72,6 +86,12 @@ class SokhaEngine private constructor(private val app: Application) {
     /** True after an OutOfMemoryError during screenshot decode: rest of the session is text-only. */
     private var visionDisabled = false
     private var visionOomNotified = false
+
+    // Lazy on-device stores: small JSON files, loaded only when a feature is used.
+    val memoryStore by lazy { MemoryStore(app) }
+    val instructionStore by lazy { InstructionStore(app) }
+    val scheduleStore by lazy { ScheduleStore(app) }
+    val appTriggerStore by lazy { AppTriggerStore(app) }
 
     companion object {
         @Volatile
@@ -127,6 +147,8 @@ class SokhaEngine private constructor(private val app: Application) {
                 phase = Phase.IDLE,
                 pendingConfirm = null,
                 partial = "",
+                step = 0,
+                stepTotal = AgentLoopPolicy.MAX_STEPS,
                 sessionEndsAtMs = System.currentTimeMillis() + prefs.sessionMinutes * 60_000L,
                 languageTag = currentLanguageTag(),
             )
@@ -149,6 +171,15 @@ class SokhaEngine private constructor(private val app: Application) {
         StopOverlay.show(app) { stopSession(tr("ভাসমান STOP বোতাম থেকে সেশন বন্ধ করা হয়েছে।", "Session stopped from the floating STOP button.")) }
         startTimer()
         startListening()
+        // A timed task tapped from its notification starts the session with that command.
+        val pendingCmd = startupCommand
+        if (!pendingCmd.isNullOrBlank()) {
+            startupCommand = null
+            scope.launch {
+                delay(700)
+                if (_state.value.sessionActive) injectCommand(pendingCmd)
+            }
+        }
     }
 
     private fun startTimer() {
@@ -182,6 +213,7 @@ class SokhaEngine private constructor(private val app: Application) {
         speech.cancel()
         StopOverlay.hide(app)
         // Release everything the session held: capture surfaces, bitmaps, TTS engine, history, pending actions.
+        rememberSessionSummary()
         ScreenCaptureManager.stop()
         UiAutomation.release()
         tts.shutdown()
@@ -189,7 +221,7 @@ class SokhaEngine private constructor(private val app: Application) {
         history = mutableListOf()
         visionDisabled = false
         visionOomNotified = false
-        _state.update { it.copy(sessionActive = false, phase = Phase.IDLE, partial = "", pendingConfirm = null, sessionEndsAtMs = 0L) }
+        _state.update { it.copy(sessionActive = false, phase = Phase.IDLE, partial = "", pendingConfirm = null, sessionEndsAtMs = 0L, step = 0) }
         addMessage(Role.SYSTEM, reason ?: tr("সেশন বন্ধ হয়েছে।", "Session stopped."))
         // Stops the foreground service; onDestroy removes the notification (also after the 10-minute timer).
         AssistantFgs.stop(app)
@@ -324,6 +356,28 @@ class SokhaEngine private constructor(private val app: Application) {
         }
 
         addMessage(Role.USER, text)
+
+        // Offline first: remember facts, add timed tasks, reminders and custom app triggers.
+        val remember = MemoryPolicy.parseRemember(text)
+        if (remember != null) {
+            scope.launch { runRemember(remember, gen) }
+            return
+        }
+        val parsedSchedule = try { ScheduleParser.parse(text, System.currentTimeMillis()) } catch (e: Exception) { null }
+        if (parsedSchedule != null) {
+            scope.launch { runScheduleAdd(parsedSchedule, gen) }
+            return
+        }
+        if (ScheduleParser.isReminderCommand(text)) {
+            scope.launch { runReminder(gen) }
+            return
+        }
+        val customApp = try { AppTriggerPolicy.matchOpen(text, appTriggerStore.items()) } catch (e: Exception) { null }
+        if (customApp != null) {
+            scope.launch { runCustomApp(customApp, gen) }
+            return
+        }
+
         val cmd = OfflineCommandParser.parse(text)
         if (cmd !is OfflineCommand.Unknown) {
             scope.launch { runOffline(cmd, gen) }
@@ -340,6 +394,11 @@ class SokhaEngine private constructor(private val app: Application) {
             delay(450)
         }
         if (gen != generation || !_state.value.sessionActive) return
+        // Offline confirm (for example a saved app step): no key is needed to finish politely.
+        if (KeyRotation.pick(prefs.keys, prefs.currentKeyId, System.currentTimeMillis()) == null) {
+            speakThenListen(tr("হয়ে গেছে।", "Done."))
+            return
+        }
         runGemini(
             "", gen,
             followUp = "The user CONFIRMED and those actions are now done. Check the new screen, continue the task if needed, or give a short final reply."
@@ -385,6 +444,127 @@ class SokhaEngine private constructor(private val app: Application) {
                 startListening()
             }
         }
+    }
+
+    // ---------------------------------------------------------------- timed tasks from notification
+
+    private var startupCommand: String? = null
+
+    fun setStartupCommand(command: String?) {
+        startupCommand = command
+    }
+
+    /** Runs a command while a session is already active (for example a tapped task notification). */
+    fun runExternalCommand(command: String) {
+        injectCommand(command)
+    }
+
+    private fun injectCommand(text: String) {
+        if (!_state.value.sessionActive) return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        generation++
+        listenRetryJob?.cancel(); listenRetryJob = null
+        speech.cancel()
+        _state.update { it.copy(phase = Phase.IDLE, partial = "", pendingConfirm = null) }
+        onHeard(clean)
+    }
+
+    private fun rememberSessionSummary() {
+        try {
+            val msgs = _state.value.messages
+            val userMsgs = msgs.filter { it.role == Role.USER }.map { it.text }.takeLast(2)
+            val reply = msgs.lastOrNull { it.role == Role.SOKHA }?.text.orEmpty()
+            if (userMsgs.isNotEmpty() || reply.isNotBlank()) {
+                memoryStore.addSession(MemoryPolicy.buildSessionSummary(userMsgs, reply))
+            }
+        } catch (e: Exception) {
+            // Session summary is optional; never break session end because of it.
+        }
+    }
+
+    // ---------------------------------------------------------------- memory / rules / schedule / apps (offline)
+
+    private fun notificationsAllowedNow(): Boolean =
+        android.os.Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private suspend fun runRemember(remembered: String, gen: Long) {
+        if (gen != generation || !_state.value.sessionActive) return
+        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        val saved = try { memoryStore.add(remembered) } catch (e: Exception) { null }
+        val reply = if (saved != null) tr("মনে রেখেছি: ${saved.text}", "Remembered: ${saved.text}")
+        else tr("মনে রাখা যায়নি।", "I could not save that.")
+        speakThenListen(reply)
+    }
+
+    private suspend fun runScheduleAdd(parsed: ParsedSchedule, gen: Long) {
+        if (gen != generation || !_state.value.sessionActive) return
+        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        val task = try {
+            val t = scheduleStore.add(parsed)
+            if (t != null) ScheduleScheduler.schedule(app, t)
+            t
+        } catch (e: Exception) {
+            null
+        }
+        var reply = if (task != null) {
+            val label = if (prefs.language == "en") task.labelEn else task.labelBn
+            tr("সময়সূচিতে যোগ করেছি: $label — ${task.command}", "Added to the schedule: $label — ${task.command}")
+        } else {
+            tr("সময়সূচিতে যোগ করা যায়নি।", "I could not add that to the schedule.")
+        }
+        if (task != null && !notificationsAllowedNow()) {
+            reply += tr(
+                " নোটিফিকেশনের অনুমতি নেই — ‘সময়সূচি’ স্ক্রিন থেকে অনুমতি দিন, নাহলে সময় হলে খবর আসবে না।",
+                " Notifications are off — allow them from the ‘Schedule’ screen, or you will not see the task alert."
+            )
+        }
+        speakThenListen(reply)
+    }
+
+    private suspend fun runReminder(gen: Long) {
+        if (gen != generation || !_state.value.sessionActive) return
+        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        speakThenListen(tr("মনে করাচ্ছি — আপনার সময় হয়েছে।", "Reminder — it is time."))
+    }
+
+    private suspend fun runCustomApp(entry: CustomApp, gen: Long) {
+        if (gen != generation || !_state.value.sessionActive) return
+        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        if (!device.launchApp(entry.trigger, entry.packageName)) {
+            speakThenListen(tr("‘${entry.appLabel}’ অ্যাপটি খোলা গেল না।", "I could not open ‘${entry.appLabel}’."))
+            return
+        }
+        if (entry.steps.isNotEmpty()) {
+            delay(1200)
+            for (raw in entry.steps) {
+                if (gen != generation || !_state.value.sessionActive) return
+                when (val step = AppTriggerPolicy.parseStep(raw)) {
+                    is PlannedStep.Tap -> {
+                        if (SafetyPolicy.isSensitive(step.text)) {
+                            val prompt = tr(
+                                "‘${step.text}’ চাপতে হলে ‘হ্যাঁ’ বলুন, বাতিল করতে ‘না’ বলুন।",
+                                "Say yes to press ‘${step.text}’, or no to cancel."
+                            )
+                            pendingActions = listOf(JSONObject().put("type", "tap_text").put("text", step.text))
+                            _state.update { it.copy(pendingConfirm = PendingConfirm(prompt)) }
+                            speakThenListen(prompt)
+                            return
+                        }
+                        UiAutomation.tapText(step.text)
+                    }
+                    is PlannedStep.Type -> UiAutomation.typeIntoFocused(step.text)
+                    is PlannedStep.Wait -> delay(step.ms)
+                    is PlannedStep.Scroll -> UiAutomation.scroll(step.direction)
+                    PlannedStep.Back -> UiAutomation.global(AccessibilityGlobal.BACK)
+                    PlannedStep.Home -> UiAutomation.global(AccessibilityGlobal.HOME)
+                    else -> { }
+                }
+                delay(500)
+            }
+        }
+        speakThenListen(tr("‘${entry.appLabel}’ খুলেছি।", "Opened ‘${entry.appLabel}’."))
     }
 
     // ---------------------------------------------------------------- offline commands
@@ -509,9 +689,8 @@ class SokhaEngine private constructor(private val app: Application) {
         )
     }
 
-    private suspend fun callGemini(turns: List<GeminiClient.Turn>, imageBase64: String?, gen: Long): Outcome {
+    private suspend fun callGemini(turns: List<GeminiClient.Turn>, imageBase64: String?, gen: Long, system: String): Outcome {
         val model = prefs.model
-        val system = PromptBuilder.systemPrompt(prefs.language, prefs.screenshotEnabled, prefs.lightMode)
         var attempts = 0
         while (attempts < 8) {
             attempts++
@@ -621,14 +800,29 @@ class SokhaEngine private constructor(private val app: Application) {
             speakThenListen(rateLimitMessage(prefs.keys, now))
             return
         }
+        // Standing instructions + only the relevant memories go into the system prompt (capped, never the whole store).
+        val rules = try { instructionStore.activeTexts() } catch (e: Exception) { emptyList() }
+        val memoryLines = try { MemoryPolicy.promptLines(memoryStore.items(), userText, prefs.lightMode) } catch (e: Exception) { emptyList() }
+        val system = PromptBuilder.systemPrompt(prefs.language, prefs.screenshotEnabled, prefs.lightMode, rules, memoryLines)
         // Only the last few turns go to Gemini, compressed and capped (less tokens, less memory).
         val turns = HistoryPolicy.prepare(history).toMutableList()
         var lastSay = ""
         var steps = 0
-        while (steps < 4) {
+        var stuck = false
+        var prevScreen: String? = null
+        var unchanged = 0
+        while (steps < AgentLoopPolicy.MAX_STEPS) {
             if (gen != generation || !_state.value.sessionActive) return
+            _state.update { it.copy(step = steps + 1, stepTotal = AgentLoopPolicy.MAX_STEPS) }
             val light = prefs.lightMode
             val screen = HistoryPolicy.limitScreen(UiAutomation.screenContext())
+            if (prevScreen != null && screen == prevScreen) {
+                unchanged++
+                if (AgentLoopPolicy.isStuck(unchanged)) { stuck = true; break }
+            } else {
+                unchanged = 0
+            }
+            prevScreen = screen
             val wantImage = prefs.screenshotEnabled && ScreenCaptureManager.isActive && !visionDisabled &&
                 LightModePolicy.shouldSendScreenshot(
                     screenshotEnabled = true,
@@ -655,7 +849,7 @@ class SokhaEngine private constructor(private val app: Application) {
                 else -> PromptBuilder.userMessage(userText, screen)
             }
             turns.add(GeminiClient.Turn("user", content))
-            val outcome = callGemini(turns, image, gen)
+            val outcome = callGemini(turns, image, gen, system)
             if (outcome is Outcome.Error) {
                 if (gen == generation && _state.value.sessionActive) speakThenListen(outcome.message)
                 return
@@ -694,7 +888,10 @@ class SokhaEngine private constructor(private val app: Application) {
                 executeAction(a)
                 delay(450)
             }
-            if (askedConfirm) return
+            if (askedConfirm) {
+                _state.update { it.copy(step = 0) }
+                return
+            }
             if (wantsStop) {
                 if (lastSay.isNotBlank()) addMessage(Role.SOKHA, lastSay)
                 stopSession(tr("ঠিক আছে, সেশন বন্ধ করছি।", "Okay, stopping the session."))
@@ -702,7 +899,13 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             if (stopLoop || actions.isEmpty()) break
         }
+        _state.update { it.copy(step = 0) }
         if (gen != generation || !_state.value.sessionActive) return
+        if (stuck) {
+            val prefix = if (lastSay.isNotBlank()) "$lastSay " else ""
+            speakThenListen(prefix + AgentLoopPolicy.stuckMessage(prefs.language))
+            return
+        }
         if (lastSay.isBlank()) lastSay = tr("হয়ে গেছে।", "Done.")
         if (followUp == null) {
             history.add(GeminiClient.Turn("user", userText))
