@@ -1,6 +1,7 @@
 package com.irfan.sokha.assistant
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -9,8 +10,10 @@ import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import com.irfan.sokha.ai.ApiKey
 import com.irfan.sokha.ai.GeminiClient
+import com.irfan.sokha.ai.HistoryPolicy
 import com.irfan.sokha.ai.KeyRotation
 import com.irfan.sokha.ai.PromptBuilder
+import com.irfan.sokha.perf.LightModePolicy
 import com.irfan.sokha.data.SokhaPrefs
 import com.irfan.sokha.service.AssistantFgs
 import com.irfan.sokha.service.StopOverlay
@@ -66,6 +69,9 @@ class SokhaEngine private constructor(private val app: Application) {
     private var pendingActions: List<JSONObject> = emptyList()
     private var history: MutableList<GeminiClient.Turn> = mutableListOf()
     private var fallbackNotified = false
+    /** True after an OutOfMemoryError during screenshot decode: rest of the session is text-only. */
+    private var visionDisabled = false
+    private var visionOomNotified = false
 
     companion object {
         @Volatile
@@ -110,6 +116,8 @@ class SokhaEngine private constructor(private val app: Application) {
         }
         generation++
         fallbackNotified = false
+        visionDisabled = false
+        visionOomNotified = false
         history = mutableListOf()
         pendingActions = emptyList()
         speech.resetForSession()
@@ -172,13 +180,46 @@ class SokhaEngine private constructor(private val app: Application) {
         timerJob?.cancel(); timerJob = null
         listenRetryJob?.cancel(); listenRetryJob = null
         speech.cancel()
-        tts.stop()
         StopOverlay.hide(app)
+        // Release everything the session held: capture surfaces, bitmaps, TTS engine, history, pending actions.
         ScreenCaptureManager.stop()
+        UiAutomation.release()
+        tts.shutdown()
         pendingActions = emptyList()
+        history = mutableListOf()
+        visionDisabled = false
+        visionOomNotified = false
         _state.update { it.copy(sessionActive = false, phase = Phase.IDLE, partial = "", pendingConfirm = null, sessionEndsAtMs = 0L) }
         addMessage(Role.SYSTEM, reason ?: tr("সেশন বন্ধ হয়েছে।", "Session stopped."))
+        // Stops the foreground service; onDestroy removes the notification (also after the 10-minute timer).
         AssistantFgs.stop(app)
+    }
+
+    /** Free memory right now, in bytes. */
+    private fun availMemBytes(): Long = try {
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        mi.availMem
+    } catch (e: Exception) {
+        Long.MAX_VALUE
+    }
+
+    /**
+     * App-level memory policy, called from [com.irfan.sokha.SokhaApp.onTrimMemory] and onLowMemory.
+     * Drops caches and shortens history; when no session is running it also releases TTS and speech.
+     */
+    fun onTrimMemory(level: Int) {
+        ScreenCaptureManager.dropCaches()
+        UiAutomation.release()
+        if (history.size > 2) history = HistoryPolicy.trim(history, 2).toMutableList()
+        if (!_state.value.sessionActive) {
+            speech.cancel()
+            tts.shutdown()
+        }
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            pendingActions = emptyList()
+        }
     }
 
     // ---------------------------------------------------------------- listening
@@ -470,7 +511,7 @@ class SokhaEngine private constructor(private val app: Application) {
 
     private suspend fun callGemini(turns: List<GeminiClient.Turn>, imageBase64: String?, gen: Long): Outcome {
         val model = prefs.model
-        val system = PromptBuilder.systemPrompt(prefs.language, prefs.screenshotEnabled)
+        val system = PromptBuilder.systemPrompt(prefs.language, prefs.screenshotEnabled, prefs.lightMode)
         var attempts = 0
         while (attempts < 8) {
             attempts++
@@ -580,14 +621,34 @@ class SokhaEngine private constructor(private val app: Application) {
             speakThenListen(rateLimitMessage(prefs.keys, now))
             return
         }
-        val turns = history.toMutableList()
+        // Only the last few turns go to Gemini, compressed and capped (less tokens, less memory).
+        val turns = HistoryPolicy.prepare(history).toMutableList()
         var lastSay = ""
         var steps = 0
         while (steps < 4) {
             if (gen != generation || !_state.value.sessionActive) return
-            val screen = UiAutomation.screenContext()
-            val wantImage = prefs.screenshotEnabled && ScreenCaptureManager.isActive && screen.length < 40
-            val image = if (wantImage) ScreenCaptureManager.captureJpegBase64() else null
+            val light = prefs.lightMode
+            val screen = HistoryPolicy.limitScreen(UiAutomation.screenContext())
+            val wantImage = prefs.screenshotEnabled && ScreenCaptureManager.isActive && !visionDisabled &&
+                LightModePolicy.shouldSendScreenshot(
+                    screenshotEnabled = true,
+                    lightMode = light,
+                    screenTextLength = screen.length,
+                    canUseVision = LightModePolicy.canUseVision(availMemBytes(), light),
+                )
+            val image = if (wantImage) {
+                val spec = LightModePolicy.visionSpec(light)
+                val b64 = ScreenCaptureManager.captureJpegBase64(spec.maxWidth, spec.jpegQuality)
+                if (b64 == null && ScreenCaptureManager.lastCaptureOom) {
+                    // Out of memory while decoding the screenshot: text-only for the rest of the session.
+                    visionDisabled = true
+                    if (!visionOomNotified) {
+                        visionOomNotified = true
+                        addMessage(Role.SYSTEM, tr("মেমরি কম পড়েছে — স্ক্রিনশট বন্ধ করে এখন থেকে শুধু লেখা দিয়ে চালাচ্ছি।", "Memory is low — screenshots are off and I will continue with text only."))
+                    }
+                }
+                b64
+            } else null
             val content = when {
                 steps > 0 -> "SCREEN_UPDATE (after your actions):\n" + screen.ifBlank { "(screen snapshot is empty)" }
                 followUp != null -> "$followUp\n\nSCREEN SNAPSHOT:\n" + screen.ifBlank { "(screen snapshot is empty)" }
@@ -603,6 +664,11 @@ class SokhaEngine private constructor(private val app: Application) {
             val brain = parseBrain(ok.text)
             if (brain.say.isNotBlank()) lastSay = brain.say
             turns.add(GeminiClient.Turn("model", ok.text))
+            if (turns.size > HistoryPolicy.MAX_TURNS + 2) {
+                val kept = HistoryPolicy.trim(turns, HistoryPolicy.MAX_TURNS + 2)
+                turns.clear()
+                turns.addAll(kept)
+            }
             steps++
 
             var stopLoop = false
@@ -641,7 +707,7 @@ class SokhaEngine private constructor(private val app: Application) {
         if (followUp == null) {
             history.add(GeminiClient.Turn("user", userText))
             history.add(GeminiClient.Turn("model", lastSay))
-            while (history.size > 12) history.removeAt(0)
+            history = HistoryPolicy.prepare(history).toMutableList()
         }
         speakThenListen(lastSay)
     }
