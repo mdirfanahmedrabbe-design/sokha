@@ -17,4 +17,7 @@ object MacroPolicy {
 
     /** Maximum recording duration in ms. */
     const val MAX_RECORD_MS = 120_000L
+
+    /** A saved macro. */
+    data class Macro(val name: String, val appPackage: String, val steps: List<Step>)
 }
