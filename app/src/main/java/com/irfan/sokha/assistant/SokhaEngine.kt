@@ -1,1 +1,3 @@
-CONTENT_PLACEHOLDER
+package com.irfan.sokha.assistant
+
+import android.Manifest
