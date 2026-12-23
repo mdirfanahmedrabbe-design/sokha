@@ -91,6 +91,23 @@ fun SettingsScreen(
             Column(Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
+                        Text(tr(lang, "হালকা মোড (২ GB RAM)", "Light mode (2 GB RAM)"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(
+                            tr(
+                                lang,
+                                "কম মেমরির ফোনের জন্য। স্ক্রিনশট ছোট ও কম পাঠায় (৭২০px, কোয়ালিটি ৬০), স্ক্রিনে কোনো লেখা না থাকলেই কেবল ছবি পাঠায়, পুরনো কথা কম মনে রাখে আর মেমরি কম হলে ছবি পাঠানো বন্ধ করে দেয়। ৩ GB-এর কম RAM থাকলে এটি নিজে থেকেই চালু থাকে।",
+                                "For low-memory phones. Smaller, rarer screenshots (720px, quality 60), screenshots only when the screen has no text, shorter chat memory, and no screenshots when free memory is low. Turns on by default when RAM is under 3 GB."
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                    Switch(checked = prefs.lightMode, onCheckedChange = { prefs.lightMode = it })
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text(tr(lang, "উত্তর শোনাও (TTS)", "Speak replies (TTS)"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         Text(
                             tr(lang, "বাংলা ভয়েস (bn-BD), না থাকলে ইংরেজি ভয়েস।", "Bengali voice (bn-BD), English fallback."),
