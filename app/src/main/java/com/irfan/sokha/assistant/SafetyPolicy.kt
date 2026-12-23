@@ -33,16 +33,20 @@ object ConfirmParser {
 
 /**
  * Hard guard for risky UI actions. Any tap on a node whose label looks like send / order /
- * pay / delete / book must be confirmed by the user on screen, whatever the model says.
+ * pay / delete / book / post / comment / follow must be confirmed by the user on screen,
+ * whatever the model says.
  */
 object SafetyPolicy {
     private val keywords = listOf(
         "send", "send now", "place order", "buy now", "pay", "payment", "checkout", "confirm order",
         "order now", "purchase", "transfer", "delete", "uninstall", "book now", "book ticket",
         "top up", "recharge", "withdraw", "send money", "submit order", "complete order", "confirm payment",
-        "পাঠাও", "পাঠান", "পাঠিয়ে দাও", "সেন্ড", "সেন্ড কর", "অর্ডার", "অর্ডার কর", "পেমেন্ট", "পরিশোধ",
+        "পাঠাও", "পাঠান", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "সেন্ড", "সেন্ড কর", "অর্ডার", "অর্ডার কর", "পেমেন্ট", "পরিশোধ",
         "কিনুন", "কিনো", "কিনে", "বিকাশ", "নগদ", "রকেট", "টাকা পাঠ", "কনফার্ম", "নিশ্চিত কর", "ডিলিট", "মুছে ফেল",
-        "বুক করুন", "বুকিং", "রিচার্জ", "উত্তোলন", "টাকা দিন", "সাবমিট", "কনফার্ম অর্ডার",
+        "বুক করুন", "বুকিং", "রিচার্জ", "উত্তোলন", "টাকা দিন", "টাকা দিন", "সাবমিট", "কনফার্ম অর্ডার",
+        // Social actions always need the user's yes/no first.
+        "post", "publish", "tweet", "comment", "reply", "follow", "subscribe", "share", "upload",
+        "পোস্ট", "কমেন্ট", "শেয়ার", "ফলো", "সাবস্ক্রাইব", "রিপোস্ট", "উত্তর দাও",
     )
 
     fun isSensitive(text: String?): Boolean {

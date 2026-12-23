@@ -35,6 +35,18 @@ object AppCatalog {
         "zoom" to "us.zoom.videomeetings",
         "টিকটক" to "com.zhiliaoapp.musically",
         "tiktok" to "com.zhiliaoapp.musically",
+        "টিকটক লাইট" to "com.zhiliaoapp.musically.go",
+        "ফেসবুক লাইট" to "com.facebook.lite",
+        "facebook lite" to "com.facebook.lite",
+        "মেসেঞ্জার লাইট" to "com.facebook.mlite",
+        "messenger lite" to "com.facebook.mlite",
+        "হোয়াটসঅ্যাপ বিজনেস" to "com.whatsapp.w4b",
+        "whatsapp business" to "com.whatsapp.w4b",
+        "টুইটার" to "com.twitter.android",
+        "টুইটার এক্স" to "com.twitter.android",
+        "twitter" to "com.twitter.android",
+        "x" to "com.twitter.android",
+        "এক্স" to "com.twitter.android",
     )
 
     /** Fallback labels to search among installed launcher apps when no package is known. */
@@ -61,6 +73,7 @@ object AppCatalog {
         "notes" to listOf("notes"),
         "ব্রাউজার" to listOf("chrome", "browser"),
         "ব্রাউজার্স" to listOf("chrome", "browser"),
+        "broswer" to listOf("chrome", "browser"),
         "প্লে" to listOf("play store"),
         "রেডিও" to listOf("radio", "fm"),
         "ক্যালেন্ডার" to listOf("calendar"),
@@ -76,7 +89,7 @@ object AppCatalog {
         val out = ArrayList<String>()
         out.add(q)
         hints[q]?.let { out.addAll(it) }
-        // "গুগল ক্যামেরা" -> also try each word
+        // "গুগল ক্যামেরা" -> also try last word and first word
         val words = q.split(" ")
         if (words.size > 1) {
             for (w in words) {

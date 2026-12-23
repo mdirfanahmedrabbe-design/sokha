@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_START_SESSION = "com.irfan.sokha.action.START_SESSION"
         const val ACTION_STOP_SESSION = "com.irfan.sokha.action.STOP_SESSION"
+        const val EXTRA_COMMAND = "sokha_task_command"
     }
 
     private lateinit var engine: SokhaEngine
@@ -67,8 +68,20 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
             ACTION_START_SESSION -> {
+                val cmd = intent.getStringExtra(EXTRA_COMMAND)
                 intent.action = null
-                requestSessionStart()
+                intent.removeExtra(EXTRA_COMMAND)
+                if (!cmd.isNullOrBlank()) {
+                    if (engine.state.value.sessionActive) {
+                        engine.runExternalCommand(cmd)
+                    } else {
+                        engine.setStartupCommand(cmd)
+                        // Timed tasks start right away; no screen-capture consent dialog in the way.
+                        requestSessionStart(skipProjection = true)
+                    }
+                } else {
+                    requestSessionStart()
+                }
             }
             ACTION_STOP_SESSION -> {
                 intent.action = null
@@ -77,13 +90,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestSessionStart() {
+    private fun requestSessionStart(skipProjection: Boolean = false) {
         if (engine.state.value.sessionActive) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (engine.prefs.screenshotEnabled) {
+        if (engine.prefs.screenshotEnabled && !skipProjection) {
             try {
                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 projectionLauncher.launch(mpm.createScreenCaptureIntent())
