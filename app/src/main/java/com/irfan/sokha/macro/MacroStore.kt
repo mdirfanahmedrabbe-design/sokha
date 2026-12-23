@@ -8,6 +8,8 @@ import java.io.File
 class MacroStore(private val context: Context) {
     private val dir = File(context.filesDir, "macros").also { it.mkdirs() }
 
+    init { ensureTemplates() }
+
     fun list(): List<MacroPolicy.Macro> {
         val result = mutableListOf<MacroPolicy.Macro>()
         for (f in dir.listFiles() ?: emptyArray()) {
@@ -42,5 +44,18 @@ class MacroStore(private val context: Context) {
         }
         val obj = JSONObject().put("name", macro.name).put("package", macro.appPackage).put("steps", arr)
         File(dir, "${macro.name}.json").writeText(obj.toString())
+    }
+
+    /** Load CapCut, InShot, VN and Gallery templates on first run (when no macros exist yet). */
+    fun ensureTemplates() {
+        val existing = dir.listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
+        if (existing.isNotEmpty()) return
+        val templates = listOf(
+            MacroPolicy.Macro("CapCut", "com.lemon.lvoverseas", listOf(MacroPolicy.Step("wait", "", 500))),
+            MacroPolicy.Macro("InShot", "com.camerasideas.instashot", listOf(MacroPolicy.Step("wait", "", 500))),
+            MacroPolicy.Macro("VN", "com.vlognow.vn", listOf(MacroPolicy.Step("wait", "", 500))),
+            MacroPolicy.Macro("Gallery", "com.android.gallery3d", listOf(MacroPolicy.Step("wait", "", 500))),
+        )
+        for (t in templates) save(t)
     }
 }
