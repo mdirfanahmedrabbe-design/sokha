@@ -1,1 +1,1 @@
-# Sokha README placeholder restored - full content in repo
+PLACEHOLDER_FULL
