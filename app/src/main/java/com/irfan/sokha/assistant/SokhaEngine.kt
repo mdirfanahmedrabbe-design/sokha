@@ -15,11 +15,17 @@ import com.irfan.sokha.ai.KeyRotation
 import com.irfan.sokha.ai.PromptBuilder
 import com.irfan.sokha.apps.AppTriggerPolicy
 import com.irfan.sokha.apps.AppTriggerStore
+import com.irfan.sokha.permissions.AppPermissionGate
+import com.irfan.sokha.permissions.AppPermissionPolicy
+import com.irfan.sokha.permissions.AppPermissionStore
 import com.irfan.sokha.apps.CustomApp
 import com.irfan.sokha.apps.PlannedStep
 import com.irfan.sokha.instructions.InstructionStore
 import com.irfan.sokha.memory.MemoryPolicy
+import com.irfan.sokha.chat.ChatHistoryStore
 import com.irfan.sokha.memory.MemoryStore
+import com.irfan.sokha.voice.Emotion
+import com.irfan.sokha.voice.EmotionPolicy
 import com.irfan.sokha.perf.LightModePolicy
 import com.irfan.sokha.data.SokhaPrefs
 import com.irfan.sokha.schedule.ParsedSchedule
@@ -46,7 +52,7 @@ import java.util.Calendar
 enum class Phase { IDLE, LISTENING, THINKING, SPEAKING, CONFIRMING }
 enum class Role { USER, SOKHA, SYSTEM }
 
-data class ChatMessage(val id: Long, val role: Role, val text: String)
+data class ChatMessage(val id: Long, val role: Role, val text: String, val timestampMs: Long = System.currentTimeMillis())
 data class PendingConfirm(val prompt: String)
 
 data class AssistantUiState(
@@ -60,6 +66,11 @@ data class AssistantUiState(
     /** Current agent step (1..stepTotal) while thinking, 0 when idle. Shown as "ধাপ ১/৫". */
     val step: Int = 0,
     val stepTotal: Int = AgentLoopPolicy.MAX_STEPS,
+    /** Plan text shown in an expandable chat card while Sokha thinks. */
+    val planText: String = "",
+    val thinking: Boolean = false,
+    /** One-shot request for the UI to open a sub-screen from chat words. */
+    val openScreen: String? = null,
 )
 
 /**
@@ -77,6 +88,7 @@ class SokhaEngine private constructor(private val app: Application) {
     private val device = DeviceController(app)
 
     private var msgId = 0L
+
     private var generation = 0L
     private var timerJob: Job? = null
     private var listenRetryJob: Job? = null
@@ -92,6 +104,19 @@ class SokhaEngine private constructor(private val app: Application) {
     val instructionStore by lazy { InstructionStore(app) }
     val scheduleStore by lazy { ScheduleStore(app) }
     val appTriggerStore by lazy { AppTriggerStore(app) }
+    val appPermissionStore by lazy { AppPermissionStore(app) }
+    val chatHistoryStore = ChatHistoryStore(app)
+
+    init {
+        AppPermissionGate.isAllowed = { pkg -> appPermissionStore.isAllowed(pkg) }
+        try {
+            val saved = chatHistoryStore.load()
+            if (saved.isNotEmpty()) {
+                msgId = saved.maxOf { it.id }
+                _state.update { it.copy(messages = saved.takeLast(100)) }
+            }
+        } catch (e: Exception) { }
+    }
 
     companion object {
         @Volatile
@@ -118,10 +143,33 @@ class SokhaEngine private constructor(private val app: Application) {
     private fun addMessage(role: Role, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        _state.update { s -> s.copy(messages = (s.messages + ChatMessage(++msgId, role, clean)).takeLast(60)) }
+        _state.update { s -> s.copy(messages = (s.messages + ChatMessage(++msgId, role, clean)).takeLast(100)) }
+        chatHistoryStore.save(_state.value.messages)
     }
 
     fun addNotice(bn: String, en: String) = addMessage(Role.SYSTEM, tr(bn, en))
+
+    fun playVoiceSample(text: String, emotion: Emotion) {
+        if (!prefs.ttsEnabled) return
+        tts.speak(text, currentLanguageTag(), emotion) { }
+    }
+
+    fun clearOpenScreen() = _state.update { it.copy(openScreen = null) }
+    fun requestScreen(name: String) = _state.update { it.copy(openScreen = name) }
+
+    private fun navigationTarget(text: String): String? {
+        val n = OfflineCommandParser.normalize(text)
+        return when {
+            n.contains("মেমরি") || n.contains("memory") -> "memory"
+            n.contains("নির্দেশ") -> "instructions"
+            n.contains("সময়সূচি") || n.contains("schedule") -> "schedule"
+            n.contains("অ্যাপ") || n.contains("app") -> "apps"
+            n.contains("ভল্ট") || n.contains("vault") -> "vault"
+            n.contains("অনুমতি") || n.contains("permission") -> "app_permissions"
+            n.contains("সেটিং") || n.contains("settings") -> "settings"
+            else -> null
+        }
+    }
 
     // ---------------------------------------------------------------- session
 
@@ -355,6 +403,14 @@ class SokhaEngine private constructor(private val app: Application) {
             return
         }
 
+        val navTarget = navigationTarget(text)
+        if (navTarget != null) {
+            addMessage(Role.USER, text)
+            requestScreen(navTarget)
+            speakThenListen(tr("এই স্ক্রিন খুলেছি।", "I opened that screen."))
+            return
+        }
+
         addMessage(Role.USER, text)
 
         // Offline first: remember facts, add timed tasks, reminders and custom app triggers.
@@ -387,6 +443,14 @@ class SokhaEngine private constructor(private val app: Application) {
     }
 
     private suspend fun executeConfirmed(acts: List<JSONObject>, gen: Long) {
+        // A confirmed permission request grants the app before it is opened.
+        for (a in acts) {
+            val type = a.optString("type")
+            if (type == "open_app" || type == "open_package") {
+                val pkg = a.optString("package").ifBlank { AppCatalog.packageFor(a.optString("app")) }.orEmpty()
+                if (pkg.isNotBlank()) appPermissionStore.setAllowed(pkg, true)
+            }
+        }
         _state.update { it.copy(phase = Phase.THINKING) }
         for (a in acts) {
             if (gen != generation || !_state.value.sessionActive) return
@@ -438,7 +502,7 @@ class SokhaEngine private constructor(private val app: Application) {
             return
         }
         _state.update { it.copy(phase = Phase.SPEAKING) }
-        tts.speak(text, currentLanguageTag()) {
+        tts.speak(text, currentLanguageTag(), EmotionPolicy.detect(text)) {
             if (gen == generation && _state.value.sessionActive) {
                 _state.update { it.copy(phase = Phase.IDLE) }
                 startListening()
@@ -532,6 +596,13 @@ class SokhaEngine private constructor(private val app: Application) {
     private suspend fun runCustomApp(entry: CustomApp, gen: Long) {
         if (gen != generation || !_state.value.sessionActive) return
         _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        if (!appPermissionStore.isAllowed(entry.packageName)) {
+            val prompt = AppPermissionPolicy.askMessage(entry.appLabel, prefs.language)
+            pendingActions = listOf(JSONObject().put("type", "open_app").put("app", entry.appLabel).put("package", entry.packageName))
+            _state.update { it.copy(pendingConfirm = PendingConfirm(prompt)) }
+            speakThenListen(prompt)
+            return
+        }
         if (!device.launchApp(entry.trigger, entry.packageName)) {
             speakThenListen(tr("‘${entry.appLabel}’ অ্যাপটি খোলা গেল না।", "I could not open ‘${entry.appLabel}’."))
             return
@@ -580,7 +651,12 @@ class SokhaEngine private constructor(private val app: Application) {
         val lang = prefs.language
         val reply: String = when (cmd) {
             is OfflineCommand.OpenApp -> {
-                if (device.launchApp(cmd.query, cmd.packageName)) {
+                val pkg = cmd.packageName ?: AppCatalog.packageFor(cmd.query)
+                if (pkg != null && !appPermissionStore.isAllowed(pkg)) {
+                    pendingActions = listOf(JSONObject().put("type", "open_app").put("app", cmd.query).put("package", pkg))
+                    _state.update { it.copy(pendingConfirm = PendingConfirm(AppPermissionPolicy.askMessage(cmd.query, prefs.language))) }
+                    AppPermissionPolicy.askMessage(cmd.query, prefs.language)
+                } else if (device.launchApp(cmd.query, cmd.packageName)) {
                     if (lang == "en") "Opening ${cmd.query}." else "‘${cmd.query}’ খুলছি।"
                 } else {
                     tr("দুঃখিত, ‘${cmd.query}’ নামের অ্যাপটি খুঁজে পাইনি।", "Sorry, I could not find an app named ‘${cmd.query}’.")
@@ -674,7 +750,7 @@ class SokhaEngine private constructor(private val app: Application) {
         data class Error(val message: String) : Outcome
     }
 
-    private data class BrainReply(val say: String, val actions: List<JSONObject>)
+    private data class BrainReply(val say: String, val plan: String, val actions: List<JSONObject>)
 
     private fun rateLimitMessage(keys: List<ApiKey>, now: Long): String {
         val usable = keys.filter { it.enabled && it.key.isNotBlank() }
@@ -742,16 +818,17 @@ class SokhaEngine private constructor(private val app: Application) {
         val cleaned = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
-        if (start < 0 || end <= start) return BrainReply(cleaned.take(600), emptyList())
+        if (start < 0 || end <= start) return BrainReply(cleaned.take(600), "", emptyList())
         return try {
             val obj = JSONObject(cleaned.substring(start, end + 1))
             val say = obj.optString("say", "").trim()
+            val plan = obj.optString("plan", "").trim()
             val arr = obj.optJSONArray("actions")
             val list = mutableListOf<JSONObject>()
             if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(it) }
-            BrainReply(say, list)
+            BrainReply(say, plan, list)
         } catch (e: Exception) {
-            BrainReply(cleaned.take(600), emptyList())
+            BrainReply(cleaned.take(600), "", emptyList())
         }
     }
 
@@ -769,7 +846,8 @@ class SokhaEngine private constructor(private val app: Application) {
 
     private suspend fun executeAction(a: JSONObject) {
         when (a.optString("type")) {
-            "open_app" -> { val app = a.optString("app"); if (app.isNotBlank()) device.launchApp(app, AppCatalog.packageFor(app)) }
+            "open_app" -> { val app = a.optString("app"); val pkg = a.optString("package").ifBlank { AppCatalog.packageFor(app) }; if (app.isNotBlank()) device.launchApp(app, pkg) }
+            "open_package" -> { val pkg = a.optString("package"); if (pkg.isNotBlank()) device.launchApp(a.optString("app", pkg), pkg) }
             "open_url" -> { val u = a.optString("url"); if (u.isNotBlank()) device.openUrl(u) }
             "tap_text" -> UiAutomation.tapText(a.optString("text"))
             "tap_id" -> UiAutomation.tapNodeById(a.optString("id").toIntOrNull() ?: -1)
@@ -794,7 +872,7 @@ class SokhaEngine private constructor(private val app: Application) {
 
     private suspend fun runGemini(userText: String, gen: Long, followUp: String? = null) {
         if (gen != generation || !_state.value.sessionActive) return
-        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        _state.update { it.copy(phase = Phase.THINKING, partial = "", thinking = true, planText = "") }
         val now = System.currentTimeMillis()
         if (KeyRotation.pick(prefs.keys, prefs.currentKeyId, now) == null) {
             speakThenListen(rateLimitMessage(prefs.keys, now))
@@ -856,6 +934,7 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             val ok = outcome as Outcome.Ok
             val brain = parseBrain(ok.text)
+            if (brain.plan.isNotBlank()) _state.update { it.copy(planText = brain.plan) }
             if (brain.say.isNotBlank()) lastSay = brain.say
             turns.add(GeminiClient.Turn("model", ok.text))
             if (turns.size > HistoryPolicy.MAX_TURNS + 2) {
@@ -874,12 +953,25 @@ class SokhaEngine private constructor(private val app: Application) {
                 val type = a.optString("type")
                 if (type == "ask_user") { stopLoop = true; continue }
                 if (type == "stop") { wantsStop = true; stopLoop = true; continue }
+                if ((type == "open_app" || type == "open_package") ) {
+                    val pkg = a.optString("package").ifBlank { AppCatalog.packageFor(a.optString("app")) }.orEmpty()
+                    if (pkg.isNotBlank() && !appPermissionStore.isAllowed(pkg)) {
+                        val label = a.optString("app").ifBlank { pkg }
+                        val prompt = AppPermissionPolicy.askMessage(label, prefs.language)
+                        pendingActions = actions.drop(index)
+                        _state.update { it.copy(pendingConfirm = PendingConfirm(prompt), thinking = false, planText = "") }
+                        speakThenListen(prompt)
+                        askedConfirm = true
+                        stopLoop = true
+                        break
+                    }
+                }
                 if (needsConfirm(a)) {
                     val label = sensitiveLabel(a)
                     val prompt = (if (lastSay.isNotBlank()) "$lastSay " else "") +
                         tr("‘$label’ চাপতে হলে ‘হ্যাঁ’ বলুন, বাতিল করতে ‘না’ বলুন।", "Say yes to press ‘$label’, or no to cancel.")
                     pendingActions = actions.drop(index)
-                    _state.update { it.copy(pendingConfirm = PendingConfirm(prompt)) }
+                    _state.update { it.copy(pendingConfirm = PendingConfirm(prompt), thinking = false, planText = "") }
                     speakThenListen(prompt)
                     askedConfirm = true
                     stopLoop = true
@@ -889,7 +981,7 @@ class SokhaEngine private constructor(private val app: Application) {
                 delay(450)
             }
             if (askedConfirm) {
-                _state.update { it.copy(step = 0) }
+                _state.update { it.copy(step = 0, thinking = false, planText = "") }
                 return
             }
             if (wantsStop) {
@@ -899,7 +991,7 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             if (stopLoop || actions.isEmpty()) break
         }
-        _state.update { it.copy(step = 0) }
+        _state.update { it.copy(step = 0, thinking = false, planText = "") }
         if (gen != generation || !_state.value.sessionActive) return
         if (stuck) {
             val prefix = if (lastSay.isNotBlank()) "$lastSay " else ""
@@ -911,6 +1003,13 @@ class SokhaEngine private constructor(private val app: Application) {
             history.add(GeminiClient.Turn("user", userText))
             history.add(GeminiClient.Turn("model", lastSay))
             history = HistoryPolicy.prepare(history).toMutableList()
+            try {
+                val plan = _state.value.planText
+                if (plan.isNotBlank()) {
+                    val outcome = if (stuck) tr("ব্যর্থ", "failed") else tr("সফল", "worked")
+                    memoryStore.add(tr("পাঠ: $plan -> $outcome", "Lesson: $plan -> $outcome"))
+                }
+            } catch (e: Exception) { }
         }
         speakThenListen(lastSay)
     }
