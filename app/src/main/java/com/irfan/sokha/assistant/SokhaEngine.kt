@@ -1,0 +1,704 @@
+package com.irfan.sokha.assistant
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
+import com.irfan.sokha.ai.ApiKey
+import com.irfan.sokha.ai.GeminiClient
+import com.irfan.sokha.ai.KeyRotation
+import com.irfan.sokha.ai.PromptBuilder
+import com.irfan.sokha.data.SokhaPrefs
+import com.irfan.sokha.service.AssistantFgs
+import com.irfan.sokha.service.StopOverlay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.Calendar
+
+enum class Phase { IDLE, LISTENING, THINKING, SPEAKING, CONFIRMING }
+enum class Role { USER, SOKHA, SYSTEM }
+
+data class ChatMessage(val id: Long, val role: Role, val text: String)
+data class PendingConfirm(val prompt: String)
+
+data class AssistantUiState(
+    val sessionActive: Boolean = false,
+    val phase: Phase = Phase.IDLE,
+    val messages: List<ChatMessage> = emptyList(),
+    val partial: String = "",
+    val sessionEndsAtMs: Long = 0L,
+    val pendingConfirm: PendingConfirm? = null,
+    val languageTag: String = "bn-BD",
+)
+
+/**
+ * The assistant brain and session controller. One instance per process.
+ * All public methods are called from the main thread.
+ */
+class SokhaEngine private constructor(private val app: Application) {
+    val prefs = SokhaPrefs(app)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(AssistantUiState())
+    val state: StateFlow<AssistantUiState> = _state.asStateFlow()
+
+    private val speech = SpeechController(app)
+    private val tts = TtsSpeaker(app)
+    private val device = DeviceController(app)
+
+    private var msgId = 0L
+    private var generation = 0L
+    private var timerJob: Job? = null
+    private var listenRetryJob: Job? = null
+    private var pendingActions: List<JSONObject> = emptyList()
+    private var history: MutableList<GeminiClient.Turn> = mutableListOf()
+    private var fallbackNotified = false
+
+    companion object {
+        @Volatile
+        private var INSTANCE: SokhaEngine? = null
+
+        fun get(context: Context): SokhaEngine =
+            INSTANCE ?: synchronized(this) {
+                INSTANCE ?: SokhaEngine(context.applicationContext as Application).also { INSTANCE = it }
+            }
+    }
+
+    fun tr(bn: String, en: String): String = if (prefs.language == "en") en else bn
+
+    private fun currentLanguageTag(): String = if (prefs.language == "en") "en-US" else "bn-BD"
+
+    fun modeLabel(): String = if (prefs.hasUsableKey()) {
+        tr("জেমিনি: ${prefs.model}", "Gemini: ${prefs.model}")
+    } else {
+        tr("অফলাইন মোড", "Offline mode")
+    }
+
+    // ---------------------------------------------------------------- messages
+
+    private fun addMessage(role: Role, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        _state.update { s -> s.copy(messages = (s.messages + ChatMessage(++msgId, role, clean)).takeLast(60)) }
+    }
+
+    fun addNotice(bn: String, en: String) = addMessage(Role.SYSTEM, tr(bn, en))
+
+    // ---------------------------------------------------------------- session
+
+    private fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    fun startSession(projectionData: Intent?) {
+        if (_state.value.sessionActive) return
+        if (!hasMicPermission()) {
+            addMessage(Role.SYSTEM, tr("মাইক্রোফোনের অনুমতি দরকার। অনবোর্ডিং থেকে অনুমতি দিন।", "Microphone permission is required. Grant it in onboarding."))
+            return
+        }
+        generation++
+        fallbackNotified = false
+        history = mutableListOf()
+        pendingActions = emptyList()
+        speech.resetForSession()
+        _state.update {
+            it.copy(
+                sessionActive = true,
+                phase = Phase.IDLE,
+                pendingConfirm = null,
+                partial = "",
+                sessionEndsAtMs = System.currentTimeMillis() + prefs.sessionMinutes * 60_000L,
+                languageTag = currentLanguageTag(),
+            )
+        }
+        AssistantFgs.start(app, projectionData)
+    }
+
+    /** Called by [AssistantFgs] once it is in the foreground. */
+    fun onForegroundStarted(projectionData: Intent?) {
+        if (!_state.value.sessionActive) return
+        if (projectionData != null) {
+            val ok = ScreenCaptureManager.start(app, projectionData)
+            addMessage(
+                Role.SYSTEM,
+                if (ok) tr("স্ক্রিন শেয়ার চালু হয়েছে। খালি স্ক্রিনে জেমিনি স্ক্রিনশটও দেখতে পাবে।", "Screen sharing is on. Gemini can also see a screenshot when the screen text is empty.")
+                else tr("স্ক্রিন শেয়ার শুরু করা যায়নি — সেশন স্ক্রিনশট ছাড়া চলবে।", "Screen sharing could not start — the session runs without screenshots.")
+            )
+        }
+        addMessage(Role.SYSTEM, tr("সেশন চালু হয়েছে (${prefs.sessionMinutes} মিনিট)। কথা বলুন।", "Session started (${prefs.sessionMinutes} min). Speak now."))
+        StopOverlay.show(app) { stopSession(tr("ভাসমান STOP বোতাম থেকে সেশন বন্ধ করা হয়েছে।", "Session stopped from the floating STOP button.")) }
+        startTimer()
+        startListening()
+    }
+
+    private fun startTimer() {
+        timerJob?.cancel()
+        timerJob = scope.launch {
+            while (isActive && _state.value.sessionActive) {
+                if (System.currentTimeMillis() >= _state.value.sessionEndsAtMs) {
+                    stopSession(tr("সময় শেষ — সেশন স্বয়ংক্রিয়ভাবে বন্ধ হয়েছে।", "Time is up — the session ended automatically."))
+                    break
+                }
+                delay(500)
+            }
+        }
+    }
+
+    fun extendSession(minutes: Int = 5) {
+        if (!_state.value.sessionActive) return
+        _state.update { it.copy(sessionEndsAtMs = maxOf(it.sessionEndsAtMs, System.currentTimeMillis()) + minutes * 60_000L) }
+        addMessage(Role.SYSTEM, tr("সেশন $minutes মিনিট বাড়ানো হয়েছে।", "Session extended by $minutes minutes."))
+    }
+
+    fun stopRequestedFromNotification() {
+        stopSession(tr("নোটিফিকেশন থেকে সেশন বন্ধ করা হয়েছে।", "Session stopped from the notification."))
+    }
+
+    fun stopSession(reason: String? = null) {
+        if (!_state.value.sessionActive) return
+        generation++
+        timerJob?.cancel(); timerJob = null
+        listenRetryJob?.cancel(); listenRetryJob = null
+        speech.cancel()
+        tts.stop()
+        StopOverlay.hide(app)
+        ScreenCaptureManager.stop()
+        pendingActions = emptyList()
+        _state.update { it.copy(sessionActive = false, phase = Phase.IDLE, partial = "", pendingConfirm = null, sessionEndsAtMs = 0L) }
+        addMessage(Role.SYSTEM, reason ?: tr("সেশন বন্ধ হয়েছে।", "Session stopped."))
+        AssistantFgs.stop(app)
+    }
+
+    // ---------------------------------------------------------------- listening
+
+    fun toggleMic() {
+        if (!_state.value.sessionActive) return
+        when (_state.value.phase) {
+            Phase.LISTENING -> {
+                generation++
+                listenRetryJob?.cancel()
+                speech.cancel()
+                _state.update { it.copy(phase = Phase.IDLE, partial = "") }
+            }
+            Phase.IDLE -> startListening()
+            else -> { /* busy thinking or speaking */ }
+        }
+    }
+
+    private fun startListening() {
+        if (!_state.value.sessionActive) return
+        val s = _state.value
+        if (s.phase == Phase.THINKING || s.phase == Phase.SPEAKING || s.phase == Phase.CONFIRMING) return
+        if (!hasMicPermission()) {
+            addMessage(Role.SYSTEM, tr("মাইক্রোফোনের অনুমতি নেই।", "Microphone permission is missing."))
+            return
+        }
+        listenRetryJob?.cancel()
+        val gen = ++generation
+        _state.update { it.copy(phase = Phase.LISTENING, partial = "") }
+        speech.start(
+            requestedTag = currentLanguageTag(),
+            onPartial = { text -> if (gen == generation) _state.update { it.copy(partial = text) } },
+            onFinal = { text ->
+                if (gen == generation) {
+                    _state.update { it.copy(partial = "") }
+                    onHeard(text)
+                }
+            },
+            onError = { code -> if (gen == generation) onSpeechError(code) },
+            onFallback = {
+                if (!fallbackNotified) {
+                    fallbackNotified = true
+                    addMessage(Role.SYSTEM, tr("এই ডিভাইসে বাংলা ভয়েস শোনা যাচ্ছে না — এই সেশনে ইংরেজি ভয়েস ব্যবহার হচ্ছে।", "Bengali speech is not available on this device — using English speech for this session."))
+                }
+            },
+        )
+    }
+
+    private fun onSpeechError(code: Int) {
+        if (!_state.value.sessionActive) return
+        when (code) {
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                _state.update { it.copy(phase = Phase.IDLE, partial = "") }
+                scheduleListen(650)
+            }
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                _state.update { it.copy(phase = Phase.IDLE, partial = "") }
+                addMessage(Role.SYSTEM, tr("মাইক্রোফোনের অনুমতি নেই।", "Microphone permission is missing."))
+            }
+            else -> {
+                _state.update { it.copy(phase = Phase.IDLE, partial = "") }
+                scheduleListen(1100)
+            }
+        }
+    }
+
+    private fun scheduleListen(delayMs: Long) {
+        listenRetryJob?.cancel()
+        listenRetryJob = scope.launch {
+            delay(delayMs)
+            if (_state.value.sessionActive && _state.value.phase == Phase.IDLE) startListening()
+        }
+    }
+
+    private fun onHeard(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty() || !_state.value.sessionActive) { scheduleListen(500); return }
+        val gen = generation
+
+        val pending = _state.value.pendingConfirm
+        if (pending != null) {
+            when {
+                ConfirmParser.isNo(text) -> {
+                    pendingActions = emptyList()
+                    _state.update { it.copy(pendingConfirm = null) }
+                    addMessage(Role.USER, text)
+                    speakThenListen(tr("বাতিল করেছি।", "Cancelled."))
+                }
+                ConfirmParser.isYes(text) -> {
+                    addMessage(Role.USER, text)
+                    val acts = pendingActions
+                    pendingActions = emptyList()
+                    _state.update { it.copy(pendingConfirm = null) }
+                    scope.launch { executeConfirmed(acts, gen) }
+                }
+                else -> {
+                    addMessage(Role.USER, text)
+                    speakThenListen(tr("নিশ্চিত করতে ‘হ্যাঁ’ বলুন, বাতিল করতে ‘না’ বলুন।", "Say yes to confirm, or no to cancel."))
+                }
+            }
+            return
+        }
+
+        addMessage(Role.USER, text)
+        val cmd = OfflineCommandParser.parse(text)
+        if (cmd !is OfflineCommand.Unknown) {
+            scope.launch { runOffline(cmd, gen) }
+        } else {
+            scope.launch { runGemini(text, gen) }
+        }
+    }
+
+    private suspend fun executeConfirmed(acts: List<JSONObject>, gen: Long) {
+        _state.update { it.copy(phase = Phase.THINKING) }
+        for (a in acts) {
+            if (gen != generation || !_state.value.sessionActive) return
+            executeAction(a)
+            delay(450)
+        }
+        if (gen != generation || !_state.value.sessionActive) return
+        runGemini(
+            "", gen,
+            followUp = "The user CONFIRMED and those actions are now done. Check the new screen, continue the task if needed, or give a short final reply."
+        )
+    }
+
+    /** On-screen Yes/No buttons for the confirmation card. */
+    fun confirmPending(yes: Boolean) {
+        if (!_state.value.sessionActive) return
+        if (_state.value.pendingConfirm == null) return
+        if (!yes) {
+            generation++
+            listenRetryJob?.cancel()
+            speech.cancel()
+            pendingActions = emptyList()
+            _state.update { it.copy(pendingConfirm = null) }
+            speakThenListen(tr("বাতিল করেছি।", "Cancelled."))
+            return
+        }
+        val acts = pendingActions
+        pendingActions = emptyList()
+        _state.update { it.copy(pendingConfirm = null) }
+        generation++
+        listenRetryJob?.cancel()
+        speech.cancel()
+        val gen = generation
+        scope.launch { executeConfirmed(acts, gen) }
+    }
+
+    private fun speakThenListen(text: String) {
+        if (!_state.value.sessionActive) return
+        val gen = generation
+        addMessage(Role.SOKHA, text)
+        if (!prefs.ttsEnabled) {
+            _state.update { it.copy(phase = Phase.IDLE) }
+            scheduleListen(350)
+            return
+        }
+        _state.update { it.copy(phase = Phase.SPEAKING) }
+        tts.speak(text, currentLanguageTag()) {
+            if (gen == generation && _state.value.sessionActive) {
+                _state.update { it.copy(phase = Phase.IDLE) }
+                startListening()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- offline commands
+
+    private fun noAccessibility(): String = tr(
+        "অ্যাক্সেসিবিলিটি সার্ভিস চালু নেই। অনবোর্ডিং থেকে ‘সখা কন্ট্রোলস’ চালু করুন।",
+        "The accessibility service is off. Turn on ‘Sokha Controls’ from onboarding."
+    )
+
+    private suspend fun runOffline(cmd: OfflineCommand, gen: Long) {
+        if (gen != generation || !_state.value.sessionActive) return
+        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        val lang = prefs.language
+        val reply: String = when (cmd) {
+            is OfflineCommand.OpenApp -> {
+                if (device.launchApp(cmd.query, cmd.packageName)) {
+                    if (lang == "en") "Opening ${cmd.query}." else "‘${cmd.query}’ খুলছি।"
+                } else {
+                    tr("দুঃখিত, ‘${cmd.query}’ নামের অ্যাপটি খুঁজে পাইনি।", "Sorry, I could not find an app named ‘${cmd.query}’.")
+                }
+            }
+            OfflineCommand.Back -> if (UiAutomation.global(AccessibilityGlobal.BACK)) tr("পিছনে যাচ্ছি।", "Going back.") else noAccessibility()
+            OfflineCommand.Home -> if (UiAutomation.global(AccessibilityGlobal.HOME)) tr("হোম স্ক্রিনে যাচ্ছি।", "Going home.") else noAccessibility()
+            is OfflineCommand.Scroll -> {
+                if (UiAutomation.scroll(cmd.direction)) {
+                    if (cmd.direction == "up") tr("উপরে স্ক্রল করছি।", "Scrolling up.") else tr("নিচে স্ক্রল করছি।", "Scrolling down.")
+                } else noAccessibility()
+            }
+            is OfflineCommand.TapText -> {
+                delay(150)
+                if (UiAutomation.tapText(cmd.text)) {
+                    if (lang == "en") "Tapped ${cmd.text}." else "‘${cmd.text}’ চাপলাম।"
+                } else {
+                    tr("স্ক্রিনে ‘${cmd.text}’ খুঁজে পাইনি।", "I could not find ‘${cmd.text}’ on the screen.")
+                }
+            }
+            is OfflineCommand.TypeText -> {
+                if (UiAutomation.typeIntoFocused(cmd.text)) tr("লেখা বসিয়ে দিয়েছি।", "Text typed.")
+                else tr("কোনো লেখার ঘর পাইনি। আগে ঘরে ট্যাপ করুন।", "No text field found. Tap a field first.")
+            }
+            OfflineCommand.ReadScreen -> {
+                val screen = UiAutomation.readableScreenText()
+                if (screen.isBlank()) {
+                    tr("স্ক্রিনে কোনো লেখা পাইনি। অ্যাক্সেসিবিলিটি সার্ভিস চালু আছে কি না দেখুন।", "I found no text on the screen. Check that the accessibility service is on.")
+                } else {
+                    if (lang == "en") "On the screen: $screen" else "স্ক্রিনে আছে: $screen"
+                }
+            }
+            OfflineCommand.Time -> TextFormat.timeReply(lang, Calendar.getInstance())
+            OfflineCommand.Date -> TextFormat.dateReply(lang, Calendar.getInstance())
+            OfflineCommand.TimeAndDate -> TextFormat.timeReply(lang, Calendar.getInstance()) + " " + TextFormat.dateReply(lang, Calendar.getInstance())
+            is OfflineCommand.Flashlight -> {
+                if (device.flashlight(cmd.on)) {
+                    if (cmd.on) tr("টর্চ জ্বালালাম।", "Flashlight on.") else tr("টর্চ নিভিয়ে দিলাম।", "Flashlight off.")
+                } else tr("এই ফোনে টর্চ ব্যবহার করা গেল না।", "The flashlight could not be used on this phone.")
+            }
+            is OfflineCommand.Volume -> {
+                if (device.volume(cmd.direction)) {
+                    when (cmd.direction) {
+                        "up" -> tr("শব্দ বাড়ালাম।", "Volume up.")
+                        "down" -> tr("শব্দ কমালাম।", "Volume down.")
+                        "mute" -> tr("শব্দ বন্ধ করলাম।", "Muted.")
+                        else -> tr("শব্দ চালু করলাম।", "Sound on.")
+                    }
+                } else tr("শব্দ নিয়ন্ত্রণ করা গেল না।", "Volume could not be changed.")
+            }
+            is OfflineCommand.Call -> {
+                if (device.dial(cmd.target)) {
+                    tr("ডায়ালারে নাম্বার বসিয়ে দিয়েছি — কল করতে আপনি সবুজ বোতামে চাপুন।", "I filled the dialer — tap the call button yourself.")
+                } else tr("ডায়ালার খোলা গেল না।", "The dialer could not be opened.")
+            }
+            is OfflineCommand.WhatsApp -> {
+                if (device.whatsApp(cmd.target, cmd.message)) {
+                    tr("হোয়াটসঅ্যাপে চ্যাট খুলে দিয়েছি — লেখা বসানো থাকলে আপনি ‘Send’ চাপুন।", "WhatsApp is open — if the text is filled in, tap ‘Send’ yourself.")
+                } else tr("হোয়াটসঅ্যাপে ওই নাম্বার পাওয়া গেল না। অনুমতি বা নাম্বার দেখুন।", "I could not find that number for WhatsApp. Check the contact permission or number.")
+            }
+            is OfflineCommand.SetAlarm -> {
+                if (device.setAlarm(cmd.hour, cmd.minute)) {
+                    tr("অ্যালার্মের সময় বসিয়ে দিয়েছি — ঘড়ির অ্যাপে নিশ্চিত করুন।", "I filled in the alarm — confirm it in the Clock app.")
+                } else tr("ঘড়ির অ্যাপ খোলা গেল না।", "The Clock app could not be opened.")
+            }
+            is OfflineCommand.SetTimer -> {
+                if (device.setTimer(cmd.seconds)) {
+                    tr("টাইমার বসিয়ে দিয়েছি — ঘড়ির অ্যাপে শুরু করুন।", "I filled in the timer — start it in the Clock app.")
+                } else tr("টাইমার খোলা গেল না।", "The timer could not be opened.")
+            }
+            OfflineCommand.Stop -> {
+                addMessage(Role.SOKHA, tr("ঠিক আছে, বন্ধ করছি।", "Okay, stopping."))
+                stopSession(null)
+                return
+            }
+            OfflineCommand.Unknown -> offlineNoBrain()
+        }
+        if (gen != generation || !_state.value.sessionActive) return
+        speakThenListen(reply)
+    }
+
+    private fun offlineNoBrain(): String = tr(
+        "এই প্রশ্নের উত্তর দিতে জেমিনি দরকার। ‘কী’ ট্যাবে বিনামূল্যের জেমিনি কী যোগ করুন। খোলা, স্ক্রল, ট্যাপ, সময়, টর্চ, ভলিউম আর কল অফলাইনেই কাজ করে।",
+        "I need Gemini for that. Add a free Gemini key in the Keys tab. Open, scroll, tap, time, torch, volume and call work offline."
+    )
+
+    // ---------------------------------------------------------------- gemini
+
+    private sealed interface Outcome {
+        data class Ok(val text: String) : Outcome
+        data class Error(val message: String) : Outcome
+    }
+
+    private data class BrainReply(val say: String, val actions: List<JSONObject>)
+
+    private fun rateLimitMessage(keys: List<ApiKey>, now: Long): String {
+        val usable = keys.filter { it.enabled && it.key.isNotBlank() }
+        if (usable.isEmpty()) return tr(
+            "কোনো সক্রিয় জেমিনি কী নেই। ‘কী’ ট্যাবে বিনামূল্যের কী যোগ করুন। সহজ কমান্ড অফলাইনেও কাজ করে।",
+            "No active Gemini key. Add a free key in the Keys tab. Simple commands also work offline."
+        )
+        val wait = (KeyRotation.cooldownWaitMs(usable, now) / 1000) + 1
+        return tr(
+            "সব কী এখন রেট লিমিটে আছে (ফ্রি টিয়ার সীমা)। প্রায় $wait সেকেন্ড পরে আবার বলুন।",
+            "All keys are rate limited (free tier limit). Try again in about $wait seconds."
+        )
+    }
+
+    private suspend fun callGemini(turns: List<GeminiClient.Turn>, imageBase64: String?, gen: Long): Outcome {
+        val model = prefs.model
+        val system = PromptBuilder.systemPrompt(prefs.language, prefs.screenshotEnabled)
+        var attempts = 0
+        while (attempts < 8) {
+            attempts++
+            if (gen != generation || !_state.value.sessionActive) return Outcome.Error(tr("বাতিল করা হয়েছে।", "Cancelled."))
+            val now = System.currentTimeMillis()
+            val key = KeyRotation.pick(prefs.keys, prefs.currentKeyId, now) ?: return Outcome.Error(rateLimitMessage(prefs.keys, now))
+            prefs.currentKeyId = key.id
+            val res = try {
+                withContext(Dispatchers.IO) { GeminiClient.generate(key.key, model, system, turns, imageBase64) }
+            } catch (e: Exception) {
+                return Outcome.Error(tr("ইন্টারনেট সংযোগে সমস্যা হচ্ছে।", "There is a network problem."))
+            }
+            when {
+                res.code == 200 -> {
+                    val text = GeminiClient.extractText(res.body)
+                    if (text.isNullOrBlank()) {
+                        prefs.keys = KeyRotation.markRateLimited(prefs.keys, key.id, System.currentTimeMillis(), 10_000)
+                        continue
+                    }
+                    prefs.keys = KeyRotation.markOk(prefs.keys, key.id)
+                    return Outcome.Ok(text)
+                }
+                res.code == 429 -> {
+                    prefs.keys = KeyRotation.markRateLimited(prefs.keys, key.id, System.currentTimeMillis(), res.retryAfterMs ?: KeyRotation.DEFAULT_COOLDOWN_MS)
+                    continue
+                }
+                res.code == 400 || res.code == 401 || res.code == 403 -> {
+                    if (GeminiClient.looksLikeBadKey(res.body)) {
+                        prefs.keys = KeyRotation.markInvalid(prefs.keys, key.id)
+                        continue
+                    }
+                    return Outcome.Error(tr("জেমিনি অনুরোধ গ্রহণ করেনি (${res.code})।", "Gemini rejected the request (${res.code})."))
+                }
+                res.code == 404 -> return Outcome.Error(
+                    tr("‘$model’ মডেলটি পাওয়া যায়নি। ‘কী’ ট্যাবে অন্য মডেল বেছে নিন।", "Model ‘$model’ was not found. Pick another model in the Keys tab.")
+                )
+                res.code == -1 -> return Outcome.Error(tr("ইন্টারনেট সংযোগে সমস্যা হচ্ছে।", "There is a network problem."))
+                res.code >= 500 -> {
+                    prefs.keys = KeyRotation.markRateLimited(prefs.keys, key.id, System.currentTimeMillis(), 15_000)
+                    continue
+                }
+                else -> return Outcome.Error(tr("জেমিনি থেকে সমস্যা (${res.code})।", "Gemini error (${res.code})."))
+            }
+        }
+        return Outcome.Error(rateLimitMessage(prefs.keys, System.currentTimeMillis()))
+    }
+
+    private fun parseBrain(raw: String): BrainReply {
+        val cleaned = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        if (start < 0 || end <= start) return BrainReply(cleaned.take(600), emptyList())
+        return try {
+            val obj = JSONObject(cleaned.substring(start, end + 1))
+            val say = obj.optString("say", "").trim()
+            val arr = obj.optJSONArray("actions")
+            val list = mutableListOf<JSONObject>()
+            if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(it) }
+            BrainReply(say, list)
+        } catch (e: Exception) {
+            BrainReply(cleaned.take(600), emptyList())
+        }
+    }
+
+    private fun needsConfirm(a: JSONObject): Boolean = when (a.optString("type")) {
+        "tap_text" -> SafetyPolicy.isSensitive(a.optString("text"))
+        "tap_id" -> SafetyPolicy.isSensitive(UiAutomation.lastTextForId(a.optString("id").toIntOrNull() ?: -1))
+        else -> false
+    }
+
+    private fun sensitiveLabel(a: JSONObject): String = when (a.optString("type")) {
+        "tap_text" -> a.optString("text")
+        "tap_id" -> UiAutomation.lastTextForId(a.optString("id").toIntOrNull() ?: -1).ifBlank { tr("বোতাম", "button") }
+        else -> tr("বোতাম", "button")
+    }
+
+    private suspend fun executeAction(a: JSONObject) {
+        when (a.optString("type")) {
+            "open_app" -> { val app = a.optString("app"); if (app.isNotBlank()) device.launchApp(app, AppCatalog.packageFor(app)) }
+            "open_url" -> { val u = a.optString("url"); if (u.isNotBlank()) device.openUrl(u) }
+            "tap_text" -> UiAutomation.tapText(a.optString("text"))
+            "tap_id" -> UiAutomation.tapNodeById(a.optString("id").toIntOrNull() ?: -1)
+            "set_text" -> UiAutomation.setTextById(a.optString("id").toIntOrNull() ?: -1, a.optString("text"))
+            "type_text" -> UiAutomation.typeIntoFocused(a.optString("text"))
+            "scroll" -> UiAutomation.scroll(a.optString("direction", "down"))
+            "back" -> UiAutomation.global(AccessibilityGlobal.BACK)
+            "home" -> UiAutomation.global(AccessibilityGlobal.HOME)
+            "recents" -> UiAutomation.global(AccessibilityGlobal.RECENTS)
+            "notifications" -> UiAutomation.global(AccessibilityGlobal.NOTIFICATIONS)
+            "quick_settings" -> UiAutomation.global(AccessibilityGlobal.QUICK_SETTINGS)
+            "wait" -> delay(a.optLong("ms", 600L).coerceIn(100L, 5000L))
+            "call" -> device.dial(a.optString("target"))
+            "whatsapp" -> device.whatsApp(a.optString("target"), a.optString("message").ifBlank { null })
+            "set_alarm" -> device.setAlarm(a.optInt("hour", 7), a.optInt("minute", 0))
+            "set_timer" -> device.setTimer(a.optInt("seconds", 300))
+            "flashlight" -> device.flashlight(a.optBoolean("on", true))
+            "volume" -> device.volume(a.optString("direction", "up"))
+            else -> { /* ask_user, stop, read_screen: no device action */ }
+        }
+    }
+
+    private suspend fun runGemini(userText: String, gen: Long, followUp: String? = null) {
+        if (gen != generation || !_state.value.sessionActive) return
+        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+        val now = System.currentTimeMillis()
+        if (KeyRotation.pick(prefs.keys, prefs.currentKeyId, now) == null) {
+            speakThenListen(rateLimitMessage(prefs.keys, now))
+            return
+        }
+        val turns = history.toMutableList()
+        var lastSay = ""
+        var steps = 0
+        while (steps < 4) {
+            if (gen != generation || !_state.value.sessionActive) return
+            val screen = UiAutomation.screenContext()
+            val wantImage = prefs.screenshotEnabled && ScreenCaptureManager.isActive && screen.length < 40
+            val image = if (wantImage) ScreenCaptureManager.captureJpegBase64() else null
+            val content = when {
+                steps > 0 -> "SCREEN_UPDATE (after your actions):\n" + screen.ifBlank { "(screen snapshot is empty)" }
+                followUp != null -> "$followUp\n\nSCREEN SNAPSHOT:\n" + screen.ifBlank { "(screen snapshot is empty)" }
+                else -> PromptBuilder.userMessage(userText, screen)
+            }
+            turns.add(GeminiClient.Turn("user", content))
+            val outcome = callGemini(turns, image, gen)
+            if (outcome is Outcome.Error) {
+                if (gen == generation && _state.value.sessionActive) speakThenListen(outcome.message)
+                return
+            }
+            val ok = outcome as Outcome.Ok
+            val brain = parseBrain(ok.text)
+            if (brain.say.isNotBlank()) lastSay = brain.say
+            turns.add(GeminiClient.Turn("model", ok.text))
+            steps++
+
+            var stopLoop = false
+            var askedConfirm = false
+            var wantsStop = false
+            val actions = brain.actions
+            for ((index, a) in actions.withIndex()) {
+                if (gen != generation || !_state.value.sessionActive) return
+                val type = a.optString("type")
+                if (type == "ask_user") { stopLoop = true; continue }
+                if (type == "stop") { wantsStop = true; stopLoop = true; continue }
+                if (needsConfirm(a)) {
+                    val label = sensitiveLabel(a)
+                    val prompt = (if (lastSay.isNotBlank()) "$lastSay " else "") +
+                        tr("‘$label’ চাপতে হলে ‘হ্যাঁ’ বলুন, বাতিল করতে ‘না’ বলুন।", "Say yes to press ‘$label’, or no to cancel.")
+                    pendingActions = actions.drop(index)
+                    _state.update { it.copy(pendingConfirm = PendingConfirm(prompt)) }
+                    speakThenListen(prompt)
+                    askedConfirm = true
+                    stopLoop = true
+                    break
+                }
+                executeAction(a)
+                delay(450)
+            }
+            if (askedConfirm) return
+            if (wantsStop) {
+                if (lastSay.isNotBlank()) addMessage(Role.SOKHA, lastSay)
+                stopSession(tr("ঠিক আছে, সেশন বন্ধ করছি।", "Okay, stopping the session."))
+                return
+            }
+            if (stopLoop || actions.isEmpty()) break
+        }
+        if (gen != generation || !_state.value.sessionActive) return
+        if (lastSay.isBlank()) lastSay = tr("হয়ে গেছে।", "Done.")
+        if (followUp == null) {
+            history.add(GeminiClient.Turn("user", userText))
+            history.add(GeminiClient.Turn("model", lastSay))
+            while (history.size > 12) history.removeAt(0)
+        }
+        speakThenListen(lastSay)
+    }
+
+    // ---------------------------------------------------------------- key manager
+
+    fun addKey(raw: String, label: String): Boolean {
+        val cleaned = raw.trim()
+        if (cleaned.length < 20 || cleaned.contains(" ")) return false
+        val existing = prefs.keys
+        if (existing.any { it.key == cleaned }) return false
+        val k = ApiKey(id = "k" + System.currentTimeMillis().toString(36) + existing.size, key = cleaned, label = label.trim())
+        prefs.keys = existing + k
+        if (prefs.currentKeyId == null) prefs.currentKeyId = k.id
+        return true
+    }
+
+    fun removeKey(id: String) {
+        val left = prefs.keys.filterNot { it.id == id }
+        prefs.keys = left
+        if (prefs.currentKeyId == id) prefs.currentKeyId = left.firstOrNull { it.enabled }?.id
+    }
+
+    fun setKeyEnabled(id: String, enabled: Boolean) {
+        prefs.keys = prefs.keys.map {
+            if (it.id == id) it.copy(
+                enabled = enabled,
+                cooldownUntilMs = if (enabled) 0L else it.cooldownUntilMs,
+                status = if (enabled && it.status == "invalid") "unknown" else it.status,
+            ) else it
+        }
+    }
+
+    fun selectKey(id: String) {
+        prefs.currentKeyId = id
+    }
+
+    fun testKey(id: String, onResult: (String) -> Unit) {
+        val k = prefs.keys.firstOrNull { it.id == id } ?: return
+        scope.launch {
+            val res = try {
+                withContext(Dispatchers.IO) { GeminiClient.testKey(k.key) }
+            } catch (e: Exception) {
+                -1 to ""
+            }
+            val msg = when {
+                res.first == 200 -> {
+                    prefs.keys = KeyRotation.markOk(prefs.keys, id)
+                    tr("কাজ করছে ✓", "Works ✓")
+                }
+                res.first == -1 -> tr("নেটওয়ার্ক সমস্যা", "Network error")
+                else -> {
+                    prefs.keys = KeyRotation.markInvalid(prefs.keys, id)
+                    tr("কাজ করছে না (${res.first}) — কী ঠিক আছে দেখুন", "Key failed (${res.first}) — check the key")
+                }
+            }
+            onResult(msg)
+        }
+    }
+}
