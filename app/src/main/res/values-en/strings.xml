@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sokha</string>
+    <string name="accessibility_label">Sokha Controls</string>
+    <string name="accessibility_desc">Lets Sokha read the screen and tap, scroll, type, go back or go home when you ask.</string>
+    <string name="accessibility_summary">Screen reading and control for Sokha</string>
+    <string name="tile_label">Sokha</string>
+    <string name="widget_label">Sokha Mic</string>
+    <string name="widget_desc">Tap to start a Sokha session</string>
+    <string name="widget_tap">Tap</string>
+    <string name="notif_channel">Sokha session</string>
+    <string name="notif_title">Sokha is running</string>
+    <string name="notif_text">Speak now — tap the button below to stop</string>
+    <string name="stop">Stop</string>
+</resources>

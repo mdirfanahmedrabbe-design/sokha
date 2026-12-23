@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">সখা</string>
+    <string name="accessibility_label">সখা কন্ট্রোলস</string>
+    <string name="accessibility_desc">সখা অ্যাপকে স্ক্রিন পড়তে এবং আপনার কথা অনুযায়ী ট্যাপ, স্ক্রল, লেখা ও ব্যাক/হোম করতে দেয়।</string>
+    <string name="accessibility_summary">সখার জন্য স্ক্রিন পড়া ও নিয়ন্ত্রণ</string>
+    <string name="tile_label">সখা</string>
+    <string name="widget_label">সখা মাইক</string>
+    <string name="widget_desc">ট্যাপ করলে সখা সেশন শুরু হয়</string>
+    <string name="widget_tap">ট্যাপ করুন</string>
+    <string name="notif_channel">সখা সেশন</string>
+    <string name="notif_title">সখা চলছে</string>
+    <string name="notif_text">কথা বলুন — থামাতে নিচের বোতামে চাপুন</string>
+    <string name="stop">থামান</string>
+</resources>
