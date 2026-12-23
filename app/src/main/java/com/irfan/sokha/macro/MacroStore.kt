@@ -46,16 +46,8 @@ class MacroStore(private val context: Context) {
         File(dir, "${macro.name}.json").writeText(obj.toString())
     }
 
-    /** Load CapCut, InShot, VN and Gallery templates on first run (when no macros exist yet). */
+    /** Stage 6: no CapCut/InShot/VN/Gallery video-editing macro templates. Macro "শেখাও" stays for other apps. */
     fun ensureTemplates() {
-        val existing = dir.listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
-        if (existing.isNotEmpty()) return
-        val templates = listOf(
-            MacroPolicy.Macro("CapCut", "com.lemon.lvoverseas", listOf(MacroPolicy.Step("wait", "", 500))),
-            MacroPolicy.Macro("InShot", "com.camerasideas.instashot", listOf(MacroPolicy.Step("wait", "", 500))),
-            MacroPolicy.Macro("VN", "com.vlognow.vn", listOf(MacroPolicy.Step("wait", "", 500))),
-            MacroPolicy.Macro("Gallery", "com.android.gallery3d", listOf(MacroPolicy.Step("wait", "", 500))),
-        )
-        for (t in templates) save(t)
+        // Intentionally empty: Sokha edits video itself; no editor macros seeded.
     }
 }
