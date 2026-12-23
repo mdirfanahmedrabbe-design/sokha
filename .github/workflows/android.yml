@@ -1,0 +1,55 @@
+name: Android CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Publish APK to android-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          cp app/build/outputs/apk/debug/app-debug.apk ./app-debug.apk
+          ls -l ./app-debug.apk
+          if gh release view android-latest >/dev/null 2>&1; then
+            echo "Release android-latest exists"
+          else
+            gh release create android-latest --title "সখা (Sokha) — latest debug build" --notes "Automatic debug build of সখা (Sokha). Download app-debug.apk and install it on Android 8.0+." --latest
+          fi
+          gh release upload android-latest ./app-debug.apk --clobber
+          gh release edit android-latest --latest
+          gh release view android-latest
