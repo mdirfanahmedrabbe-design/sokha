@@ -1,0 +1,189 @@
+package com.irfan.sokha.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.irfan.sokha.assistant.SokhaEngine
+
+@Composable
+fun SettingsScreen(
+    engine: SokhaEngine,
+    lang: String,
+    resumeTick: Int,
+    onReplayOnboarding: () -> Unit,
+) {
+    val prefs = engine.prefs
+    val tick by prefs.changes.collectAsState()
+    val context = LocalContext.current
+    val accessibilityOn = isAccessibilityOn()
+    val batteryOff = isIgnoringBattery(context)
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = tr(lang, "সেটিংস", "Settings"),
+            color = MaterialTheme.colorScheme.primary,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+        )
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(tr(lang, "ভাষা", "Language"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = prefs.language == "bn", onClick = { prefs.language = "bn" }, label = { Text("বাংলা") })
+                    FilterChip(selected = prefs.language == "en", onClick = { prefs.language = "en" }, label = { Text("English") })
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(tr(lang, "সেশনের সময়সীমা", "Session time limit"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5, 10, 15, 20).forEach { min ->
+                        FilterChip(
+                            selected = prefs.sessionMinutes == min,
+                            onClick = { prefs.sessionMinutes = min },
+                            label = {
+                                Text(
+                                    if (lang == "en") "$min min" else com.irfan.sokha.assistant.OfflineCommandParser.toBengaliDigits(min.toString()) + " মিনিট"
+                                )
+                            },
+                        )
+                    }
+                }
+                Text(
+                    text = tr(lang, "সময় শেষ হলে সেশন নিজে থেকেই বন্ধ হয়। দরকার হলে সেশনের মধ্যে ‘+৫ মিনিট’ চাপুন।", "When time is up the session stops by itself. Tap ‘+5 min’ inside a session if you need more."),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr(lang, "উত্তর শোনাও (TTS)", "Speak replies (TTS)"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(
+                            tr(lang, "বাংলা ভয়েস (bn-BD), না থাকলে ইংরেজি ভয়েস।", "Bengali voice (bn-BD), English fallback."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Switch(checked = prefs.ttsEnabled, onCheckedChange = { prefs.ttsEnabled = it })
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr(lang, "স্ক্রিনশট জেমিনিকে পাঠাও (ঐচ্ছিক)", "Send a screenshot to Gemini (optional)"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(
+                            tr(
+                                lang,
+                                "শুধু খালি স্ক্রিনের জন্য (গেম, ছবি এডিটর)। স্ক্রিন টেক্সট খালি হলে স্ক্রিনের ছবি পাঠানো হয়। অনুমতি লাগে, ব্যাটারি ও ডেটা একটু বেশি খরচ হয়।",
+                                "Only for empty screens (games, canvas apps). A screenshot is sent when the screen text is empty. Needs consent and uses a little more battery and data."
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                    Switch(checked = prefs.screenshotEnabled, onCheckedChange = { prefs.screenshotEnabled = it })
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(tr(lang, "অনুমতির অবস্থা", "Permission status"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                StatusRow(tr(lang, "অ্যাক্সেসিবিলিটি (সখা কন্ট্রোলস)", "Accessibility (Sokha Controls)"), accessibilityOn, lang)
+                StatusRow(tr(lang, "ব্যাটারি অপটিমাইজেশন বন্ধ", "Battery optimization off"), batteryOff, lang)
+                StatusRow(tr(lang, "মাইক্রোফোন", "Microphone"), hasPermission(context, android.Manifest.permission.RECORD_AUDIO), lang)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { openAccessibilitySettings(context) }, shape = RoundedCornerShape(50)) {
+                        Text(tr(lang, "অ্যাক্সেসিবিলিটি", "Accessibility"))
+                    }
+                    OutlinedButton(onClick = { requestIgnoreBattery(context) }, shape = RoundedCornerShape(50)) {
+                        Text(tr(lang, "ব্যাটারি", "Battery"))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onReplayOnboarding, shape = RoundedCornerShape(50)) {
+                    Text(tr(lang, "সেটআপ উইজার্ড আবার দেখুন", "Show setup wizard again"))
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(
+                    tr(lang, "নিরাপত্তা সতর্কতা", "Safety warnings"),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    tr(
+                        lang,
+                        "• কিছু ব্যাংকিং ও পেমেন্ট অ্যাপ অ্যাক্সেসিবিলিটি সার্ভিস ব্লক করে — সেখানে সখা কাজ করবে না, নিজে করুন।\n" +
+                            "• কিছু পাঠানো, অর্ডার, পেমেন্ট বা ডিলিট করার আগে সখা সবসময় স্ক্রিনে হ্যাঁ/না জিজ্ঞেস করে।\n" +
+                            "• পিন, পাসওয়ার্ড বা OTP কখনও সখার কাছে বলবেন না।\n" +
+                            "• কল ও হোয়াটসঅ্যাপে সখা শুধু নাম্বার/লেখা বসায়; শেষ বোতাম আপনি চাপবেন।\n" +
+                            "• সেশন শেষ হলে নোটিফিকেশন ও ভাসমান STOP বোতাম সরে যায়।",
+                        "• Some banking and payment apps block accessibility services — Sokha will not work there, use them yourself.\n" +
+                            "• Before sending, ordering, paying or deleting, Sokha always asks yes/no on screen.\n" +
+                            "• Never tell PINs, passwords or OTPs to Sokha.\n" +
+                            "• For calls and WhatsApp, Sokha only fills the number/text; you press the final button.\n" +
+                            "• When a session ends, the notification and floating STOP button go away."
+                    ),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusRow(label: String, ok: Boolean, lang: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(
+            text = if (ok) tr(lang, "ঠিক আছে ✓", "OK ✓") else tr(lang, "দরকার", "Needed"),
+            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
