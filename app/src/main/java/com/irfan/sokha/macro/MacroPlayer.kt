@@ -13,13 +13,7 @@ class MacroPlayer(private val context: Context) {
 
     data class Result(val success: Boolean, val message: String)
 
-    private val sensitiveWords = listOf("post", "delete", "share", "pay", "like", "follow", "subscribe", "comment", "send",
-        "পোস্ট", "ডিলিট", "শেয়ার", "পে", "লাইক", "ফলো", "সাবস্ক্রাইব", "কমেন্ট", "সেন্ড")
-
-    fun isSensitive(text: String): Boolean {
-        val lower = text.lowercase()
-        return sensitiveWords.any { lower.contains(it) }
-    }
+    fun isSensitive(text: String): Boolean = MacroPolicy.isSensitive(text)
 
     suspend fun play(macro: MacroPolicy.Macro, isAllowed: (String) -> Boolean, confirm: suspend (String) -> Boolean): Result {
         if (!MacroPolicy.canRun(macro.appPackage, isAllowed)) {

@@ -20,4 +20,12 @@ object MacroPolicy {
 
     /** A saved macro. */
     data class Macro(val name: String, val appPackage: String, val steps: List<Step>)
+
+    private val SENSITIVE = listOf("post", "delete", "share", "pay", "like", "follow", "subscribe", "comment", "send",
+        "পোস্ট", "ডিলিট", "শেয়ার", "পে", "লাইক", "ফলো", "সাবস্ক্রাইব", "কমেন্ট", "সেন্ড")
+
+    fun isSensitive(text: String): Boolean {
+        val lower = text.lowercase()
+        return SENSITIVE.any { lower.contains(it) }
+    }
 }
