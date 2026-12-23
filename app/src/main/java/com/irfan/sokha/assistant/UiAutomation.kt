@@ -33,7 +33,6 @@ object AccessibilityGlobal {
 /**
  * Reads and controls the screen through the accessibility service, on demand only.
  * Nothing is cached or scanned in the background, which keeps memory and battery use low.
- * Node objects are recycled right after each read or action so the accessibility tree is not kept alive.
  */
 object UiAutomation {
     private const val MAX_NODES = 90
@@ -46,7 +45,7 @@ object UiAutomation {
 
     fun isEnabled(): Boolean = service() != null
 
-    /** Drops the last snapshot. Called on low memory, trim, session end and service disconnect. */
+    /** Drops the last snapshot and recycles nodes. Called on low memory, trim and session end. */
     fun release() {
         last = ScreenSnapshot("", emptyList())
     }
@@ -225,6 +224,9 @@ object UiAutomation {
     }
 
     private fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
+        // Never type into password fields: Sokha does not touch passwords or logins.
+        val isPassword = try { node.isPassword } catch (e: Exception) { false }
+        if (isPassword) return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
