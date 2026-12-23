@@ -4,10 +4,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -23,7 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import com.irfan.sokha.assistant.SokhaEngine
+
+private data class TabItem(val icon: ImageVector, val bn: String, val en: String)
 
 @Composable
 fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
@@ -49,35 +58,37 @@ fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
         return
     }
 
+    val tabs = listOf(
+        TabItem(Icons.Filled.Home, "হোম", "Home"),
+        TabItem(Icons.Filled.Star, "মেমরি", "Memory"),
+        TabItem(Icons.Filled.List, "নির্দেশনা", "Rules"),
+        TabItem(Icons.Filled.DateRange, "সময়সূচি", "Schedule"),
+        TabItem(Icons.Filled.Build, "অ্যাপ", "Apps"),
+        TabItem(Icons.Filled.Lock, "কী", "Keys"),
+        TabItem(Icons.Filled.Settings, "সেটিংস", "Settings"),
+        TabItem(Icons.Filled.Info, "সাহায্য", "Help"),
+    )
+
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                    label = { Text(tr(lang, "হোম", "Home")) },
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                    label = { Text(tr(lang, "কী", "Keys")) },
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                    label = { Text(tr(lang, "সেটিংস", "Settings")) },
-                )
-                NavigationBarItem(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
-                    icon = { Icon(Icons.Filled.Info, contentDescription = null) },
-                    label = { Text(tr(lang, "সাহায্য", "Help")) },
-                )
+                tabs.forEachIndexed { index, item ->
+                    NavigationBarItem(
+                        selected = tab == index,
+                        onClick = { tab = index },
+                        icon = { Icon(item.icon, contentDescription = null) },
+                        label = {
+                            Text(
+                                text = tr(lang, item.bn, item.en),
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
             }
         },
     ) { inner ->
@@ -95,8 +106,12 @@ fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
                         onboarding = false
                     },
                 )
-                1 -> KeysScreen(engine = engine, lang = lang)
-                2 -> SettingsScreen(
+                1 -> MemoryScreen(engine = engine, lang = lang)
+                2 -> InstructionsScreen(engine = engine, lang = lang)
+                3 -> ScheduleScreen(engine = engine, lang = lang, resumeTick = resumeTick)
+                4 -> AppsScreen(engine = engine, lang = lang, resumeTick = resumeTick)
+                5 -> KeysScreen(engine = engine, lang = lang)
+                6 -> SettingsScreen(
                     engine = engine,
                     lang = lang,
                     resumeTick = resumeTick,
