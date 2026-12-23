@@ -160,6 +160,26 @@ fun SettingsScreen(
             }
         }
 
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(tr(lang, "গলা (TTS) পরীক্ষা", "Voice (TTS) test"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(tr(lang, "তিনটি বাংলা নমুনা শুনে দেখুন।", "Listen to three Bengali samples."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { engine.playVoiceSample(if (lang == "en") "I am happy today, thank you!" else "আজ খুব ভালো লাগছে, ধন্যবাদ!", com.irfan.sokha.voice.Emotion.HAPPY) }) {
+                        Text(tr(lang, "খুশি", "Happy"))
+                    }
+                    Button(onClick = { engine.playVoiceSample(if (lang == "en") "Sorry, I could not do it." else "দুঃখিত, আমি পারিনি।", com.irfan.sokha.voice.Emotion.SAD) }) {
+                        Text(tr(lang, "দুঃখ", "Sad"))
+                    }
+                    Button(onClick = { engine.playVoiceSample(if (lang == "en") "Urgent! Look now." else "জরুরি! এখনই দেখুন।", com.irfan.sokha.voice.Emotion.URGENT) }) {
+                        Text(tr(lang, "জরুরি", "Urgent"))
+                    }
+                }
+            }
+        }
+
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
             Column(Modifier.padding(14.dp)) {
                 Text(
