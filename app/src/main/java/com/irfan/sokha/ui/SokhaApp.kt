@@ -4,46 +4,41 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import com.irfan.sokha.assistant.SokhaEngine
 
-private data class TabItem(val icon: ImageVector, val bn: String, val en: String)
-
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
     val prefs = engine.prefs
-    // Reading these makes the whole tree recompose when prefs or session state change.
     val tick by prefs.changes.collectAsState()
     val state by engine.state.collectAsState()
     val lang = prefs.language
     val resumeTick = rememberResumeTick()
 
     var onboarding by remember { mutableStateOf(prefs.onboardingDone) }
+    var screen by remember { mutableStateOf("chat") }
+
+    LaunchedEffect(state.openScreen) {
+        state.openScreen?.let { requested ->
+            screen = requested
+            engine.clearOpenScreen()
+        }
+    }
 
     if (!onboarding) {
         OnboardingScreen(
@@ -58,70 +53,62 @@ fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
         return
     }
 
-    val tabs = listOf(
-        TabItem(Icons.Filled.Home, "হোম", "Home"),
-        TabItem(Icons.Filled.Star, "মেমরি", "Memory"),
-        TabItem(Icons.Filled.List, "নির্দেশনা", "Rules"),
-        TabItem(Icons.Filled.DateRange, "সময়সূচি", "Schedule"),
-        TabItem(Icons.Filled.Build, "অ্যাপ", "Apps"),
-        TabItem(Icons.Filled.Lock, "কী", "Keys"),
-        TabItem(Icons.Filled.Settings, "সেটিংস", "Settings"),
-        TabItem(Icons.Filled.Info, "সাহায্য", "Help"),
-    )
-
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                tabs.forEachIndexed { index, item ->
-                    NavigationBarItem(
-                        selected = tab == index,
-                        onClick = { tab = index },
-                        icon = { Icon(item.icon, contentDescription = null) },
-                        label = {
-                            Text(
-                                text = tr(lang, item.bn, item.en),
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                    )
+    if (screen != "chat") {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(screenTitle(screen, lang)) },
+                    navigationIcon = {
+                        IconButton(onClick = { screen = "chat" }) {
+                            Icon(Icons.Filled.ArrowBack, contentDescription = null)
+                        }
+                    },
+                )
+            },
+        ) { inner ->
+            Box(Modifier.fillMaxSize().padding(inner)) {
+                when (screen) {
+                    "memory" -> MemoryScreen(engine = engine, lang = lang)
+                    "instructions" -> InstructionsScreen(engine = engine, lang = lang)
+                    "schedule" -> ScheduleScreen(engine = engine, lang = lang, resumeTick = resumeTick)
+                    "apps" -> AppsScreen(engine = engine, lang = lang, resumeTick = resumeTick)
+                    "vault" -> VaultScreen(engine = engine, lang = lang)
+                    "keys" -> KeysScreen(engine = engine, lang = lang)
+                    "settings" -> SettingsScreen(engine = engine, lang = lang, resumeTick = resumeTick, onReplayOnboarding = {
+                        prefs.onboardingDone = false
+                        onboarding = false
+                    })
+                    "app_permissions" -> AppPermissionsScreen(engine = engine, lang = lang, resumeTick = resumeTick)
+                    else -> HelpScreen(lang = lang)
                 }
             }
-        },
-    ) { inner ->
-        Box(Modifier.fillMaxSize().padding(inner)) {
-            when (tab) {
-                0 -> HomeScreen(
-                    engine = engine,
-                    state = state,
-                    prefs = prefs,
-                    lang = lang,
-                    resumeTick = resumeTick,
-                    onStartRequested = onStartRequested,
-                    onOpenOnboarding = {
-                        prefs.onboardingDone = false
-                        onboarding = false
-                    },
-                )
-                1 -> MemoryScreen(engine = engine, lang = lang)
-                2 -> InstructionsScreen(engine = engine, lang = lang)
-                3 -> ScheduleScreen(engine = engine, lang = lang, resumeTick = resumeTick)
-                4 -> AppsScreen(engine = engine, lang = lang, resumeTick = resumeTick)
-                5 -> KeysScreen(engine = engine, lang = lang)
-                6 -> SettingsScreen(
-                    engine = engine,
-                    lang = lang,
-                    resumeTick = resumeTick,
-                    onReplayOnboarding = {
-                        prefs.onboardingDone = false
-                        onboarding = false
-                    },
-                )
-                else -> HelpScreen(lang = lang)
-            }
         }
+        return
     }
+
+    ChatScreen(
+        engine = engine,
+        state = state,
+        prefs = prefs,
+        lang = lang,
+        resumeTick = resumeTick,
+        onStartRequested = onStartRequested,
+        onOpenOnboarding = {
+            prefs.onboardingDone = false
+            onboarding = false
+        },
+        onNavigate = { screen = it },
+    )
+}
+
+private fun screenTitle(screen: String, lang: String): String = when (screen) {
+    "memory" -> if (lang == "en") "Memory" else "মেমরি"
+    "instructions" -> if (lang == "en") "Rules" else "নির্দেশনা"
+    "schedule" -> if (lang == "en") "Schedule" else "সময়সূচি"
+    "apps" -> if (lang == "en") "Apps" else "অ্যাপ"
+    "vault" -> if (lang == "en") "Vault" else "ভল্ট"
+    "keys" -> if (lang == "en") "Keys" else "কী"
+    "settings" -> if (lang == "en") "Settings" else "সেটিংস"
+    "app_permissions" -> if (lang == "en") "App permissions" else "অ্যাপ অনুমতি"
+    else -> if (lang == "en") "Help" else "সাহায্য"
 }

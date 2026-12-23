@@ -1,0 +1,242 @@
+package com.irfan.sokha.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.irfan.sokha.assistant.ChatMessage
+import com.irfan.sokha.assistant.Phase
+import com.irfan.sokha.assistant.Role
+import com.irfan.sokha.assistant.SokhaEngine
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ChatScreen(
+    engine: SokhaEngine,
+    state: com.irfan.sokha.assistant.AssistantUiState,
+    prefs: com.irfan.sokha.data.SokhaPrefs,
+    lang: String,
+    resumeTick: Int,
+    onStartRequested: () -> Unit,
+    onOpenOnboarding: () -> Unit,
+    onNavigate: (String) -> Unit,
+) {
+    val green = Color(0xFFDCEFD8)
+    val grey = Color(0xFFECECEC)
+    var input by remember { mutableStateOf("") }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var wasListening by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(state.messages.size) {
+        if (state.messages.isNotEmpty()) {
+            listState.animateScrollToItem(state.messages.lastIndex)
+        }
+    }
+    LaunchedEffect(state.partial) {
+        if (state.phase == Phase.LISTENING && state.partial.isNotBlank()) input = state.partial
+    }
+    LaunchedEffect(state.phase) {
+        if (state.phase == Phase.LISTENING) wasListening = true
+        if (state.phase == Phase.IDLE && wasListening) {
+            wasListening = false
+            input = ""
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(Icons.Filled.Menu, contentDescription = null)
+            }
+            Text(
+                text = "সখা",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            if (!state.sessionActive) {
+                TextButton(onClick = { engine.startSession(null); onStartRequested() }) {
+                    Text(tr(lang, "শুরু", "Start"))
+                }
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                listOf(
+                    "memory" to tr(lang, "মেমরি", "Memory"),
+                    "instructions" to tr(lang, "নির্দেশনা", "Rules"),
+                    "schedule" to tr(lang, "সময়সূচি", "Schedule"),
+                    "apps" to tr(lang, "অ্যাপ", "Apps"),
+                    "vault" to tr(lang, "ভল্ট", "Vault"),
+                    "app_permissions" to tr(lang, "অ্যাপ অনুমতি", "App permissions"),
+                    "keys" to tr(lang, "কী", "Keys"),
+                    "settings" to tr(lang, "সেটিংস", "Settings"),
+                    "help" to tr(lang, "সাহায্য", "Help"),
+                ).forEach { (key, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { menuExpanded = false; onNavigate(key) })
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(state.messages, key = { it.id }) { m ->
+                ChatBubble(m, lang, green, grey)
+            }
+            if (state.thinking) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(tr(lang, "ভাবছি…", "Thinking…"), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            if (state.planText.isNotBlank()) {
+                                var expanded by remember { mutableStateOf(false) }
+                                Text(
+                                    text = if (expanded) state.planText else state.planText.take(80) + if (state.planText.length > 80) "…" else "",
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.clickable { expanded = !expanded }.padding(top = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.step > 0) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Text(
+                            text = tr(lang, "ধাপ ${state.step}/${state.stepTotal}", "Step ${state.step}/${state.stepTotal}"),
+                            modifier = Modifier.padding(10.dp),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            if (state.pendingConfirm != null) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(state.pendingConfirm!!.prompt, fontSize = 13.sp)
+                            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { engine.confirmPending(true) }) { Text(tr(lang, "হ্যাঁ", "Yes")) }
+                                TextButton(onClick = { engine.confirmPending(false) }) { Text(tr(lang, "না", "No")) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(tr(lang, "লিখুন বা বলুন…", "Type or speak…")) },
+                singleLine = false,
+            )
+            IconButton(onClick = {
+                if (!state.sessionActive) {
+                    engine.setStartupCommand(null)
+                    engine.startSession(null)
+                }
+                engine.toggleMic()
+            }) {
+                Text("🎤")
+            }
+            IconButton(onClick = {
+                val t = input.trim()
+                if (t.isEmpty()) return@IconButton
+                input = ""
+                if (!state.sessionActive) {
+                    engine.setStartupCommand(t)
+                    engine.startSession(null)
+                } else {
+                    engine.runExternalCommand(t)
+                }
+            }) {
+                Icon(Icons.Filled.Send, contentDescription = null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatBubble(m: ChatMessage, lang: String, green: Color, grey: Color) {
+    val isUser = m.role == Role.USER
+    val isSokha = m.role == Role.SOKHA
+    val align = if (isUser) Arrangement.End else Arrangement.Start
+    val bubbleColor = when {
+        isUser -> green
+        isSokha -> grey
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val time = remember(m.timestampMs) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(m.timestampMs))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = align) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = bubbleColor),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(0.82f),
+        ) {
+            Column(Modifier.padding(10.dp)) {
+                Text(text = m.text, fontSize = 14.sp)
+                Text(text = time, fontSize = 10.sp, color = Color.Gray, modifier = Modifier.align(Alignment.End))
+            }
+        }
+    }
+}
