@@ -130,6 +130,21 @@ fun ChatScreen(
             items(state.messages, key = { it.id }) { m ->
                 ChatBubble(m, lang, green, grey)
             }
+            if (state.sessionActive) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.weight(1f)) {
+                            TextButton(onClick = { engine.runExternalCommand("ভিডিও কাটো") }) { Text(tr(lang, "ভিডিও এডিট", "Video edit")) }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.weight(1f)) {
+                            TextButton(onClick = { engine.runExternalCommand("ম্যাক্রো তালিকা") }) { Text(tr(lang, "ম্যাক্রো তালিকা", "Macro list")) }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.weight(1f)) {
+                            TextButton(onClick = { engine.runExternalCommand("কল") }) { Text(tr(lang, "কল", "Call")) }
+                        }
+                    }
+                }
+            }
             if (state.thinking) {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
