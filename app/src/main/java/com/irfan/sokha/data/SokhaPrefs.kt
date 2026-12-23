@@ -7,7 +7,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Small SharedPreferences store. All API keys stay on this device. */
 class SokhaPrefs(context: Context) {
-    private val sp = context.getSharedPreferences("sokha_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val sp = appContext.getSharedPreferences("sokha_prefs", Context.MODE_PRIVATE)
+
+    /** Light mode default: ON for low-RAM devices or phones with less than 3 GB total RAM. */
+    val defaultLightMode: Boolean = run {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo()
+        try { am?.getMemoryInfo(mi) } catch (e: Exception) { }
+        com.irfan.sokha.perf.LightModePolicy.shouldEnableByDefault(mi.totalMem, am?.isLowRamDevice == true)
+    }
 
     /** Bumped on every change so Compose screens can recompose. */
     val changes = MutableStateFlow(0)
@@ -40,6 +49,14 @@ class SokhaPrefs(context: Context) {
         get() = sp.getBoolean(KEY_SCREENSHOT, false)
         set(value) {
             sp.edit().putBoolean(KEY_SCREENSHOT, value).apply()
+            bump()
+        }
+
+    /** "হালকা মোড (2 GB RAM)": smaller screenshots, shorter history, lower memory use. */
+    var lightMode: Boolean
+        get() = sp.getBoolean(KEY_LIGHT, defaultLightMode)
+        set(value) {
+            sp.edit().putBoolean(KEY_LIGHT, value).apply()
             bump()
         }
 
@@ -92,6 +109,7 @@ class SokhaPrefs(context: Context) {
         private const val KEY_SESSION_MIN = "session_minutes"
         private const val KEY_SCREENSHOT = "screenshot_enabled"
         private const val KEY_TTS = "tts_enabled"
+        private const val KEY_LIGHT = "light_mode"
         private const val KEY_ONBOARDING = "onboarding_done"
         private const val KEY_KEYS = "gemini_keys"
         private const val KEY_CURRENT = "current_key_id"

@@ -109,4 +109,21 @@ class TtsSpeaker(private val context: Context) {
         pendingSpeak = null
         try { tts?.stop() } catch (e: Exception) { }
     }
+
+    /**
+     * Releases the TTS engine when it is idle (session end, low memory).
+     * The next [speak] call creates a fresh engine, so the app does not hold TTS memory between sessions.
+     */
+    fun shutdown() {
+        stop()
+        onReady = null
+        initializing = false
+        ready = false
+        lastLocaleTag = ""
+        val t = tts
+        tts = null
+        if (t != null) {
+            try { t.shutdown() } catch (e: Exception) { }
+        }
+    }
 }

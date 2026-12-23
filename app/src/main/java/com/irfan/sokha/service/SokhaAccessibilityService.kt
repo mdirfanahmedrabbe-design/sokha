@@ -30,11 +30,13 @@ class SokhaAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         if (instance === this) instance = null
+        com.irfan.sokha.assistant.UiAutomation.release()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        com.irfan.sokha.assistant.UiAutomation.release()
         super.onDestroy()
     }
 }

@@ -67,12 +67,16 @@ class SpeechController(private val context: Context) {
                     }
                     return
                 }
+                // Final error: stop recognition now so the microphone is not held while idle.
+                handler.post { if (recognizer === r) cancel() }
                 onError(error)
             }
 
             override fun onResults(results: Bundle?) {
                 if (recognizer !== r) return
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                // Stop recognition as soon as the command is parsed: free the microphone and its memory.
+                handler.post { if (recognizer === r) cancel() }
                 onFinal(list?.firstOrNull().orEmpty())
             }
 
