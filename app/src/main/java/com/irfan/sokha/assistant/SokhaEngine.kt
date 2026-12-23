@@ -1,1 +1,3 @@
-PLACEHOLDER_CHECK_IF_TOOL_WORKS
+package com.irfan.sokha.assistant
+
+import android.Manifest
