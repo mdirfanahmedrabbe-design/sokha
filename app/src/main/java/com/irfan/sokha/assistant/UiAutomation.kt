@@ -33,6 +33,7 @@ object AccessibilityGlobal {
 /**
  * Reads and controls the screen through the accessibility service, on demand only.
  * Nothing is cached or scanned in the background, which keeps memory and battery use low.
+ * Node objects are recycled right after each read or action so the accessibility tree is not kept alive.
  */
 object UiAutomation {
     private const val MAX_NODES = 90
@@ -44,6 +45,18 @@ object UiAutomation {
     private fun service(): AccessibilityService? = SokhaAccessibilityService.instance
 
     fun isEnabled(): Boolean = service() != null
+
+    /** Drops the last snapshot. Called on low memory, trim, session end and service disconnect. */
+    fun release() {
+        last = ScreenSnapshot("", emptyList())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycleNodes(nodes: List<AccessibilityNodeInfo>) {
+        for (n in nodes) {
+            try { n.recycle() } catch (e: Exception) { }
+        }
+    }
 
     private fun collect(root: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int) {
         if (out.size >= MAX_NODES || depth > 40) return
@@ -81,6 +94,8 @@ object UiAutomation {
         }
         val snap = ScreenSnapshot(root.packageName?.toString().orEmpty(), nodes)
         last = snap
+        // The tree is only needed for this snapshot; release the platform node objects now.
+        recycleNodes(all)
         return snap
     }
 
@@ -135,11 +150,6 @@ object UiAutomation {
         return out
     }
 
-    private fun nodeById(id: Int): AccessibilityNodeInfo? {
-        val all = allNodes()
-        return all.getOrNull(id)
-    }
-
     private fun clickSelfOrParent(node: AccessibilityNodeInfo): Boolean {
         var n: AccessibilityNodeInfo? = node
         var depth = 0
@@ -165,9 +175,13 @@ object UiAutomation {
         return try { svc.dispatchGesture(gesture, null, null) } catch (e: Exception) { false }
     }
 
+    @Suppress("DEPRECATION")
     fun tapNodeById(id: Int): Boolean {
-        val n = nodeById(id) ?: return false
-        return clickSelfOrParent(n) || gestureTap(n)
+        val all = allNodes()
+        val n = all.getOrNull(id)
+        val ok = if (n != null) clickSelfOrParent(n) || gestureTap(n) else false
+        recycleNodes(all)
+        return ok
     }
 
     private fun normalize(s: String): String = OfflineCommandParser.normalize(s)
@@ -195,13 +209,19 @@ object UiAutomation {
             if (editable) score -= 3
             if (score > bestScore) { bestScore = score; best = n }
         }
-        val target = best ?: return false
-        return clickSelfOrParent(target) || gestureTap(target)
+        val target = best
+        val ok = if (target != null) clickSelfOrParent(target) || gestureTap(target) else false
+        recycleNodes(all)
+        return ok
     }
 
+    @Suppress("DEPRECATION")
     fun setTextById(id: Int, text: String): Boolean {
-        val n = nodeById(id) ?: return false
-        return setText(n, text)
+        val all = allNodes()
+        val n = all.getOrNull(id)
+        val ok = if (n != null) setText(n, text) else false
+        recycleNodes(all)
+        return ok
     }
 
     private fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -217,6 +237,7 @@ object UiAutomation {
         } catch (e: Exception) { false }
     }
 
+    @Suppress("DEPRECATION")
     fun typeIntoFocused(text: String): Boolean {
         val svc = service() ?: return false
         val focused = try { svc.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (e: Exception) { null }
@@ -224,24 +245,38 @@ object UiAutomation {
             val editable = try { focused.isEditable } catch (e: Exception) { false }
             if (editable) {
                 val existing = focused.text?.toString().orEmpty()
-                return setText(focused, existing + text)
+                val ok = setText(focused, existing + text)
+                try { focused.recycle() } catch (e: Exception) { }
+                return ok
             }
+            try { focused.recycle() } catch (e: Exception) { }
         }
         // fallback: first editable node on screen
-        val editable = allNodes().firstOrNull { try { it.isEditable } catch (e: Exception) { false } } ?: return false
-        val existing = editable.text?.toString().orEmpty()
-        return setText(editable, existing + text)
+        val all = allNodes()
+        val editable = all.firstOrNull { try { it.isEditable } catch (e: Exception) { false } }
+        val ok = if (editable != null) {
+            val existing = editable.text?.toString().orEmpty()
+            setText(editable, existing + text)
+        } else false
+        recycleNodes(all)
+        return ok
     }
 
+    @Suppress("DEPRECATION")
     fun scroll(direction: String): Boolean {
         val svc = service() ?: return false
         val down = direction != "up"
         val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val scrollable = allNodes().firstOrNull { try { it.isScrollable } catch (e: Exception) { false } }
+        val all = allNodes()
+        val scrollable = all.firstOrNull { try { it.isScrollable } catch (e: Exception) { false } }
         if (scrollable != null) {
             val ok = try { scrollable.performAction(action) } catch (e: Exception) { false }
-            if (ok) return true
+            if (ok) {
+                recycleNodes(all)
+                return true
+            }
         }
+        recycleNodes(all)
         // gesture fallback: swipe
         val dm = svc.resources.displayMetrics
         val w = dm.widthPixels.toFloat()

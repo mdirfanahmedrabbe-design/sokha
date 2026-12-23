@@ -2,8 +2,17 @@ package com.irfan.sokha.ai
 
 /** Builds the system prompt and the user message that carries the on-screen text. */
 object PromptBuilder {
-    fun systemPrompt(language: String, screenshotEnabled: Boolean): String {
+    fun systemPrompt(language: String, screenshotEnabled: Boolean, lightMode: Boolean = false): String {
         val replyLang = if (language == "en") "English" else "Bengali (Bangla)"
+        if (lightMode) {
+            // Short prompt for 2 GB phones: fewer tokens, faster replies, less memory.
+            return """
+You are Sokha, a hands-free Android voice assistant. Reply in $replyLang using the user's language.
+Reply with ONE JSON object only: {"say":"<short spoken reply>","actions":[ ... ]}
+Actions: {"type":"open_app","app":""} {"type":"tap_text","text":""} {"type":"tap_id","id":""} {"type":"set_text","id":"","text":""} {"type":"type_text","text":""} {"type":"scroll","direction":"up|down"} {"type":"back"} {"type":"home"} {"type":"recents"} {"type":"notifications"} {"type":"quick_settings"} {"type":"wait","ms":800} {"type":"call","target":""} {"type":"whatsapp","target":"","message":""} {"type":"set_alarm","hour":7,"minute":30} {"type":"set_timer","seconds":300} {"type":"flashlight","on":true} {"type":"volume","direction":"up|down|mute|unmute"} {"type":"open_url","url":""} {"type":"ask_user"} {"type":"stop"}
+Rules: use only node ids in the latest snapshot. One step at a time; a new snapshot comes after actions. The app asks yes/no before sending, paying, ordering or deleting. Never ask for PIN, password or OTP. Banking apps may block accessibility; tell the user to act manually. Simple questions need no actions. Screenshot attached: ${if (screenshotEnabled) "sometimes, when screen text is empty" else "no"}.
+""".trimIndent()
+        }
         return """
 You are "Sokha" (সখা), a hands-free voice assistant that controls an Android phone for the user.
 Reply language: $replyLang by default. If the user writes in the other language, reply in that language.
