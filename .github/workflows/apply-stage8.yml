@@ -1,0 +1,22 @@
+name: Apply Stage 8 patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: |
+          set -e
+          git config user.name "stage8-bot"
+          git config user.email "stage8-bot@users.noreply.github.com"
+          git apply --whitespace=nowarn stage8.patch
+          git add -A
+          git commit -m "Stage 8: agent team" || echo "nothing to commit"
+          git push
