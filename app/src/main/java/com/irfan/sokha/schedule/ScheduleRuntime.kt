@@ -16,11 +16,11 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.irfan.sokha.MainActivity
+import com.irfan.sokha.briefing.MorningBriefing
 import com.irfan.sokha.R
 import com.irfan.sokha.data.SokhaPrefs
 import java.util.concurrent.TimeUnit
 
-/** Schedules timed tasks with AlarmManager (exact when allowed) plus a WorkManager backup. */
 object ScheduleScheduler {
     const val ACTION_FIRE = "com.irfan.sokha.action.FIRE_SCHEDULED_TASK"
     const val EXTRA_TASK_ID = "task_id"
@@ -62,7 +62,6 @@ object ScheduleScheduler {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi)
             }
         } catch (e: Exception) {
-            // AlarmManager failure is covered by the WorkManager backup below.
         }
         try {
             val delay = (trigger - now).coerceAtLeast(0L)
@@ -89,7 +88,6 @@ object ScheduleScheduler {
         }
     }
 
-    /** Re-arms every enabled task. Called on boot and after a package update. */
     fun rescheduleAll(context: Context) {
         val app = context.applicationContext
         val store = ScheduleStore(app)
@@ -105,7 +103,6 @@ object ScheduleScheduler {
                     store.setTrigger(t.id, next)
                     schedule(app, t.copy(triggerAtMs = next))
                 } else {
-                    // A one-time task that was missed while the phone was off fires now.
                     TaskNotifier.fire(app, t.id)
                 }
             } else {
@@ -115,7 +112,6 @@ object ScheduleScheduler {
     }
 }
 
-/** Shows the "সখা কাজ শুরু করুক?" notification and moves repeating tasks to their next time. */
 object TaskNotifier {
     const val CHANNEL_ID = "sokha_tasks"
 
@@ -128,7 +124,6 @@ object TaskNotifier {
         }
     }
 
-    /** Fires a task once (alarm and worker both call this; duplicates inside 45 s are ignored). */
     fun fire(context: Context, taskId: String) {
         val app = context.applicationContext
         val store = ScheduleStore(app)
@@ -136,7 +131,6 @@ object TaskNotifier {
         try {
             showNotification(app, task)
         } catch (e: Exception) {
-            // If notifications are blocked the task still advances; nothing else to do here.
         }
         if (task.repeatDaily && task.enabled) {
             ScheduleScheduler.schedule(app, task)
@@ -183,7 +177,6 @@ object TaskNotifier {
     }
 }
 
-/** AlarmManager target. */
 class ScheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(ScheduleScheduler.EXTRA_TASK_ID) ?: return
@@ -194,7 +187,6 @@ class ScheduleReceiver : BroadcastReceiver() {
     }
 }
 
-/** Re-arms alarms after a reboot, app update or clock/timezone change. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
@@ -205,13 +197,13 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_TIMEZONE_CHANGED,
             -> try {
                 ScheduleScheduler.rescheduleAll(context.applicationContext)
+                MorningBriefing.rescheduleAll(context.applicationContext)
             } catch (e: Exception) {
             }
         }
     }
 }
 
-/** WorkManager backup when an exact alarm is delayed or blocked. */
 class TaskFireWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
     companion object {
         const val KEY_TASK_ID = "task_id"
