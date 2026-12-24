@@ -37,6 +37,27 @@ class LessonsStore(context: Context) {
     @Synchronized
     fun list(): List<LessonEntry> = items.toList()
 
+    @Synchronized
+    fun exportJson(): String {
+        val arr = org.json.JSONArray()
+        for (e in items) arr.put(org.json.JSONObject().put("id", e.id).put("text", e.text).put("atMs", e.atMs))
+        return arr.toString()
+    }
+
+    @Synchronized
+    fun importJson(raw: String?) {
+        items.clear()
+        if (raw.isNullOrBlank()) { persist(); return }
+        try {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                items.add(LessonEntry(o.optString("id", "l$i"), o.optString("text", ""), o.optLong("atMs", System.currentTimeMillis())))
+            }
+        } catch (e: Exception) { }
+        persist()
+    }
+
     private fun persist() {
         try {
             val arr = JSONArray()
