@@ -1,0 +1,38 @@
+name: Stage 13 apply
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Apply patch
+        run: |
+          set -e
+          python3 .stage13/apply.py
+
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add -A
+          git commit -m "Stage 13: WhatsApp and app automation"
+          git push origin main
+
+      - name: Cleanup workflow and patch
+        run: |
+          set -e
+          rm -rf .stage13 .github/workflows/stage13-apply.yml
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add -A
+          git commit -m "Stage 13 cleanup: remove apply script and workflow" || true
+          git push origin main || true
