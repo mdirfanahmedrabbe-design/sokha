@@ -242,6 +242,19 @@ class MemoryStore(context: Context) {
     }
 
     @Synchronized
+    fun wipeAll(): Boolean {
+        // The ONLY path that removes permanent memory ("সব ভুলে যাও").
+        ensureLoaded()
+        val had = itemsCache.isNotEmpty() || sessionsCache.isNotEmpty()
+        itemsCache.clear()
+        sessionsCache.clear()
+        try { if (memoryFile.exists()) memoryFile.delete() } catch (e: Exception) { }
+        try { if (sessionFile.exists()) sessionFile.delete() } catch (e: Exception) { }
+        changes.value = changes.value + 1
+        return had
+    }
+
+    @Synchronized
     fun clearSessions(): Boolean {
         ensureLoaded()
         val had = sessionsCache.isNotEmpty()
