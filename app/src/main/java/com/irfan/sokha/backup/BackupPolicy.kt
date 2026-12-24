@@ -28,6 +28,7 @@ object BackupPolicy {
         val expenses: String = "[]",
         val notes: String = "[]",
         val lessons: String = "[]",
+        val taskHistory: String = "[]",
     )
 
     fun toJson(data: BackupData): String {
@@ -53,6 +54,7 @@ object BackupPolicy {
         o.put("expenses", org.json.JSONArray(data.expenses))
         o.put("notes", org.json.JSONArray(data.notes))
         o.put("lessons", org.json.JSONArray(data.lessons))
+        o.put("taskHistory", org.json.JSONArray(data.taskHistory))
         return o.toString()
     }
 
@@ -87,6 +89,7 @@ object BackupPolicy {
                 expenses = o.optJSONArray("expenses")?.toString() ?: "[]",
                 notes = o.optJSONArray("notes")?.toString() ?: "[]",
                 lessons = o.optJSONArray("lessons")?.toString() ?: "[]",
+                taskHistory = o.optJSONArray("taskHistory")?.toString() ?: "[]",
             )
         } catch (e: Exception) {
             null
