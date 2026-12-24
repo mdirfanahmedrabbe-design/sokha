@@ -28,6 +28,7 @@ import com.irfan.sokha.macro.MacroStore
 import com.irfan.sokha.skill.SkillStore
 import com.irfan.sokha.task.TaskJournal
 import com.irfan.sokha.audit.AuditLog
+import com.irfan.sokha.worker.WorkScheduler
 import com.irfan.sokha.decision.DecisionStore
 import com.irfan.sokha.automation.AutomationStore
 import com.irfan.sokha.tools.CustomToolStore
@@ -132,6 +133,10 @@ class SokhaEngine private constructor(private val app: Application) {
     private val _lastTeamResult = MutableStateFlow<TeamResult?>(null)
     val lastTeamResult: StateFlow<TeamResult?> = _lastTeamResult.asStateFlow()
     fun setLastTeamResult(r: TeamResult?) { _lastTeamResult.value = r }
+
+    private var pendingMailDraft: IntentBuilder.MailDraft? = null
+    private var pendingCalendarEvent: IntentBuilder.CalendarEvent? = null
+    private var pendingMemoryAction: Boolean = false
      private var pendingVideoInstruction: String? = null
     private var pendingVideoPlan: VideoEditPlan? = null
     val chatHistoryStore = ChatHistoryStore(app)
@@ -155,6 +160,32 @@ class SokhaEngine private constructor(private val app: Application) {
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: SokhaEngine(context.applicationContext as Application).also { INSTANCE = it }
             }
+    }
+
+    fun scheduleBackgroundWork(enabled: Boolean = prefs.backgroundWorkEnabled) {
+        val granted = try {
+            val pm = app.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+            pm.isIgnoringBatteryOptimizations(app.packageName)
+        } catch (e: Exception) { false }
+        if (enabled && !granted && android.os.Build.VERSION.SDK_INT >= 31) {
+            try {
+                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + app.packageName))
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(intent)
+            } catch (e: Exception) { }
+            speakThenListen(tr("ব্যাটারি অপটিমাইজেশন বন্ধ না থাকলে ব্যাকগ্রাউন্ড কাজ চলবে না। সেটিংসে বন্ধ করুন।", "Background work will not run while battery optimization is on. Turn it off in settings."))
+        }
+        WorkScheduler.scheduleSelfEval(app, enabled && granted)
+        if (enabled && granted) {
+            try { WorkScheduler.runPendingAutomationOnce(app) } catch (e: Exception) { }
+        }
+        prefs.backgroundWorkEnabled = enabled
+    }
+
+    fun clearLargeTaskContext() {
+        try { history.clear() } catch (e: Exception) { }
+        _state.update { it.copy(planText = "", partial = "") }
+        try { memoryStore.clearTaskContext() } catch (e: Exception) { }
     }
 
     fun tr(bn: String, en: String): String = if (prefs.language == "en") en else bn
@@ -421,7 +452,39 @@ class SokhaEngine private constructor(private val app: Application) {
                     addMessage(Role.USER, text)
                     val acts = pendingActions
                     pendingActions = emptyList()
+                    val mail = pendingMailDraft
+                    val cal = pendingCalendarEvent
+                    pendingMailDraft = null
+                    pendingCalendarEvent = null
                     _state.update { it.copy(pendingConfirm = null) }
+                    if (mail != null) {
+                        scope.launch {
+                            try {
+                                val intent = IntentBuilder.mailDraftIntent(mail.recipient, mail.subject, mail.body)
+                                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                app.startActivity(intent)
+                                auditLog.append("mail_draft_opened", "${mail.recipient} ${mail.subject}")
+                                speakThenListen(tr("মেইল লেখার স্ক্রিন খুলেছি; পাঠানোর বোতাম আপনি চাপবেন।", "I opened the mail compose screen; you press Send."))
+                            } catch (e: Exception) {
+                                speakThenListen(tr("মেইল স্ক্রিন খোলা যায়নি।", "Could not open the mail screen."))
+                            }
+                        }
+                        return
+                    }
+                    if (cal != null) {
+                        scope.launch {
+                            try {
+                                val intent = IntentBuilder.calendarInsertIntent(cal.title, cal.beginTimeMs, cal.endTimeMs, cal.description, cal.location)
+                                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                app.startActivity(intent)
+                                auditLog.append("calendar_insert_opened", "${cal.title}")
+                                speakThenListen(tr("ক্যালেন্ডার যোগের স্ক্রিন খুলেছি; সংরক্ষণ আপনি করবেন।", "I opened the calendar insert screen; you save it."))
+                            } catch (e: Exception) {
+                                speakThenListen(tr("ক্যালেন্ডার স্ক্রিন খোলা যায়নি।", "Could not open the calendar screen."))
+                            }
+                        }
+                        return
+                    }
                     scope.launch { executeConfirmed(acts, gen) }
                 }
                 else -> {
@@ -429,6 +492,62 @@ class SokhaEngine private constructor(private val app: Application) {
                     speakThenListen(tr("নিশ্চিত করতে ‘হ্যাঁ’ বলুন, বাতিল করতে ‘না’ বলুন।", "Say yes to confirm, or no to cancel."))
                 }
             }
+            return
+        }
+
+        if (pendingMemoryAction) {
+            pendingMemoryAction = false
+            val follow = MemoryPolicy.parseMemoryFollowUp(text)
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                when (follow) {
+                    is MemoryPolicy.MemoryFollowUp.Correct -> {
+                        if (follow.id.isNotBlank() && follow.text.isNotBlank()) {
+                            val ok = memoryStore.correct(follow.id, follow.text)
+                            auditLog.append("memory_correct", follow.id)
+                            speakThenListen(if (ok) tr("সংশোধন করা হয়েছে।", "Corrected.") else tr("পাওয়া যায়নি।", "Not found."))
+                        } else speakThenListen(tr("id এবং নতুন লেখা দিন।", "Give id and new text."))
+                    }
+                    is MemoryPolicy.MemoryFollowUp.Forget -> {
+                        if (follow.id.isNotBlank()) {
+                            val ok = memoryStore.delete(follow.id)
+                            auditLog.append("memory_forget", follow.id)
+                            speakThenListen(if (ok) tr("ভুলে গেছি।", "Forgotten.") else tr("পাওয়া যায়নি।", "Not found."))
+                        } else speakThenListen(tr("id দিন।", "Give id."))
+                    }
+                    is MemoryPolicy.MemoryFollowUp.Archive -> {
+                        if (follow.id.isNotBlank()) {
+                            val ok = memoryStore.archive(follow.id)
+                            auditLog.append("memory_archive", follow.id)
+                            speakThenListen(if (ok) tr("আর্কাইভ করা হয়েছে।", "Archived.") else tr("পাওয়া যায়নি।", "Not found."))
+                        } else speakThenListen(tr("id দিন।", "Give id."))
+                    }
+                    is MemoryPolicy.MemoryFollowUp.Restore -> {
+                        if (follow.id.isNotBlank()) {
+                            val ok = memoryStore.restore(follow.id)
+                            auditLog.append("memory_restore", follow.id)
+                            speakThenListen(if (ok) tr("রিস্টোর করা হয়েছে।", "Restored.") else tr("পাওয়া যায়নি।", "Not found."))
+                        } else speakThenListen(tr("id দিন।", "Give id."))
+                    }
+                    is MemoryPolicy.MemoryFollowUp.RestoreBackup -> {
+                        val ok = memoryStore.restoreBackup(follow.json)
+                        auditLog.append("memory_restore", if (ok) "ok" else "fail")
+                        speakThenListen(if (ok) tr("রিস্টোর করা হয়েছে।", "Restored.") else tr("রিস্টোর হয়নি।", "Restore failed."))
+                    }
+                    MemoryPolicy.MemoryFollowUp.Dedupe -> {
+                        val r = memoryStore.dedupe()
+                        auditLog.append("memory_dedupe", "$r")
+                        speakThenListen(tr("$r টি ডুপ্লিকেট সরানো হয়েছে।", "$r duplicates removed."))
+                    }
+                    is MemoryPolicy.MemoryFollowUp.Backup -> {
+                        val json = memoryStore.exportBackup()
+                        auditLog.append("memory_export", "${json.length} chars")
+                        speakThenListen(tr("মেমরি ব্যাকআপ তৈরি হয়েছে (${json.length} অক্ষর)।", "Memory backup created (${json.length} chars)."))
+                    }
+                    else -> speakThenListen(tr("বুঝতে পারিনি।", "I did not understand."))
+                }
+            }
+            addMessage(Role.USER, text)
             return
         }
 
@@ -702,6 +821,37 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             return true
         }
+        // Mail draft intent (opens compose screen only; Sokha does not claim it was sent).
+        if (n.contains("মেইল ড্রাফট") || n.contains("mail draft") || n.contains("email draft")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val recipient = Regex("(?:প্রাপক|to)\\s*[:：]?\\s*(\\S+)").find(text)?.groupValues?.get(1).orEmpty()
+                val subject = Regex("(?:শিরোনাম|subject)\\s*[:：]?\\s*(.+?)(?:\\s+(?:লেখা|body)|$)").find(text)?.groupValues?.get(1)?.trim().orEmpty()
+                val body = Regex("(?:লেখা|body)\\s*[:：]?\\s*(.+)").find(text)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { text }
+                val draft = IntentBuilder.MailDraft(recipient, subject, body)
+                pendingMailDraft = draft
+                val prompt = tr("প্রাপক: ${draft.recipient.ifBlank { "(খালি)" }}, শিরোনাম: ${draft.subject.ifBlank { "(খালি)" }}, লেখা: ${draft.body.take(80)}. নিশ্চিত হলে ‘হ্যাঁ’ বলুন।", "To: ${draft.recipient.ifBlank { "(empty)" }}, Subject: ${draft.subject.ifBlank { "(empty)" }}, Body: ${draft.body.take(80)}. Say yes to confirm.")
+                _state.update { it.copy(pendingConfirm = com.irfan.sokha.assistant.PendingConfirm(prompt)) }
+                speakThenListen(prompt)
+            }
+            return true
+        }
+        // Calendar insert intent (opens insert screen only; Sokha does not claim it was saved).
+        if (n.contains("ক্যালেন্ডারে যোগ") || n.contains("calendar add") || n.contains("add to calendar")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val title = Regex("(?:শিরোনাম|title)\\s*[:：]?\\s*(.+?)(?:\\s+(?:সময়|time|নোট|note)|$)").find(text)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { text }
+                val note = Regex("(?:নোট|note)\\s*[:：]?\\s*(.+)").find(text)?.groupValues?.get(1)?.trim().orEmpty()
+                val begin = System.currentTimeMillis() + 60 * 60 * 1000
+                val event = IntentBuilder.CalendarEvent(title, begin, begin + 60 * 60 * 1000, note)
+                pendingCalendarEvent = event
+                val prompt = tr("শিরোনাম: ${event.title}, সময়: ১ ঘণ্টা পর, নোট: ${event.description.ifBlank { "(খালি)" }}. নিশ্চিত হলে ‘হ্যাঁ’ বলুন।", "Title: ${event.title}, Time: in 1 hour, Note: ${event.description.ifBlank { "(empty)" }}. Say yes to confirm.")
+                _state.update { it.copy(pendingConfirm = com.irfan.sokha.assistant.PendingConfirm(prompt)) }
+                speakThenListen(prompt)
+            }
+            return true
+        }
+
         // Single agent mode: "শুধু <name> <task>"
         if (n.contains("শুধু") || n.lowercase().contains("only ")) {
             scope.launch {
@@ -840,16 +990,79 @@ class SokhaEngine private constructor(private val app: Application) {
             return true
         }
         if (n.contains("মেমরি সংশোধন") || n.contains("correct memory")) {
-            scope.launch {
-                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
-                speakThenListen(tr("কোন মেমরি? id এবং নতুন লেখা বলুন।", "Which memory? Give id and new text."))
+            val follow = MemoryPolicy.parseMemoryFollowUp(text)
+            val f = follow as? MemoryPolicy.MemoryFollowUp.Correct
+            if (f != null && f.id.isNotBlank() && f.text.isNotBlank()) {
+                scope.launch {
+                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                    val ok = memoryStore.correct(f.id, f.text)
+                    auditLog.append("memory_correct", f.id)
+                    speakThenListen(if (ok) tr("সংশোধন করা হয়েছে।", "Corrected.") else tr("পাওয়া যায়নি।", "Not found."))
+                }
+            } else {
+                pendingMemoryAction = true
+                scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("কোন মেমরি? id এবং নতুন লেখা বলুন।", "Which memory? Give id and new text.")) }
+            }
+            return true
+        }
+        if (n.contains("মেমরি ভুলে") || n.contains("forget memory") || n.contains("delete memory")) {
+            val follow = MemoryPolicy.parseMemoryFollowUp(text)
+            val f = follow as? MemoryPolicy.MemoryFollowUp.Forget
+            if (f != null && f.id.isNotBlank()) {
+                scope.launch {
+                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                    val ok = memoryStore.delete(f.id)
+                    auditLog.append("memory_forget", f.id)
+                    speakThenListen(if (ok) tr("ভুলে গেছি।", "Forgotten.") else tr("পাওয়া যায়নি।", "Not found."))
+                }
+            } else {
+                pendingMemoryAction = true
+                scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("কোন মেমরি ভুলে যাব? id বলুন।", "Which memory to forget? Give id.")) }
             }
             return true
         }
         if (n.contains("মেমরি আর্কাইভ") || n.contains("archive memory")) {
-            scope.launch {
-                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
-                speakThenListen(tr("কোন মেমরি আর্কাইভ করব? id বলুন।", "Which memory to archive? Give id."))
+            val follow = MemoryPolicy.parseMemoryFollowUp(text)
+            val f = follow as? MemoryPolicy.MemoryFollowUp.Archive
+            if (f != null && f.id.isNotBlank()) {
+                scope.launch {
+                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                    val ok = memoryStore.archive(f.id)
+                    auditLog.append("memory_archive", f.id)
+                    speakThenListen(if (ok) tr("আর্কাইভ করা হয়েছে।", "Archived.") else tr("পাওয়া যায়নি।", "Not found."))
+                }
+            } else {
+                pendingMemoryAction = true
+                scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("কোন মেমরি আর্কাইভ করব? id বলুন।", "Which memory to archive? Give id.")) }
+            }
+            return true
+        }
+        if (n.contains("মেমরি রিস্টোর") || n.contains("memory restore")) {
+            val follow = MemoryPolicy.parseMemoryFollowUp(text)
+            when (follow) {
+                is MemoryPolicy.MemoryFollowUp.RestoreBackup -> {
+                    scope.launch {
+                        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                        val ok = memoryStore.restoreBackup(follow.json)
+                        auditLog.append("memory_restore", if (ok) "ok" else "fail")
+                        speakThenListen(if (ok) tr("রিস্টোর করা হয়েছে।", "Restored.") else tr("রিস্টোর হয়নি।", "Restore failed."))
+                    }
+                }
+                is MemoryPolicy.MemoryFollowUp.Restore -> if (follow.id.isNotBlank()) {
+                    scope.launch {
+                        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                        val ok = memoryStore.restore(follow.id)
+                        auditLog.append("memory_restore", follow.id)
+                        speakThenListen(if (ok) tr("রিস্টোর করা হয়েছে।", "Restored.") else tr("পাওয়া যায়নি।", "Not found."))
+                    }
+                } else {
+                    pendingMemoryAction = true
+                    scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("ব্যাকআপ JSON বা id দিন।", "Give backup JSON or id.")) }
+                }
+                else -> {
+                    pendingMemoryAction = true
+                    scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("ব্যাকআপ JSON দিন।", "Give backup JSON.")) }
+                }
             }
             return true
         }
@@ -862,17 +1075,11 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             return true
         }
-        if (n.contains("মেমরি রিস্টোর") || n.contains("memory restore")) {
-            scope.launch {
-                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
-                speakThenListen(tr("ব্যাকআপ JSON দিন।", "Give backup JSON."))
-            }
-            return true
-        }
-        if (n.contains("ডুপ্লিকেট") || n.contains("dedupe")) {
+        if (n.contains("ডুপ্লিকেট") || n.contains("dedupe") || n.contains("মার্জ") || n.contains("merge memory")) {
             scope.launch {
                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
                 val r = memoryStore.dedupe()
+                auditLog.append("memory_dedupe", "$r")
                 speakThenListen(tr("$r টি ডুপ্লিকেট সরানো হয়েছে।", "$r duplicates removed."))
             }
             return true
@@ -924,7 +1131,7 @@ class SokhaEngine private constructor(private val app: Application) {
                 if (tools.isEmpty()) { speakThenListen(tr("কোনো টুল নেই।", "No tools.")); return@launch }
                 val t = tools.first()
                 val vault = VaultStore(app)
-                val keyVal = vault.loadProfile().extra[t.headerKey] ?: vault.logins().firstOrNull { it.site.equals(t.headerKey, true) }?.password
+                val keyVal = vault.toolKey(t.name) ?: vault.loadProfile().extra[t.headerKey] ?: vault.logins().firstOrNull { it.site.equals(t.headerKey, true) }?.password
                 val status = com.irfan.sokha.tools.CustomToolCaller.health(t, keyVal)
                 customToolStore.updateStatus(t.name, status)
                 auditLog.append("tool_health", "${t.name}: $status")
@@ -932,13 +1139,41 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             return true
         }
+        if (n.contains("টুল কী সেট") || n.contains("tool key set") || n.contains("set tool key")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val parts = text.trim().split(Regex("\\s+"))
+                val name = parts.getOrElse(1) { "" }
+                val key = parts.getOrElse(2) { "" }
+                if (name.isBlank() || key.isBlank()) {
+                    speakThenListen(tr("ব্যবহার: টুল কী সেট <নাম> <কী>", "Usage: tool key set <name> <key>"))
+                    return@launch
+                }
+                VaultStore(app).saveToolKey(name, key)
+                auditLog.append("tool_key_set", name)
+                speakThenListen(tr("কী সংরক্ষণ করা হয়েছে: $name (মাস্কড)", "Key saved: $name (masked)"))
+            }
+            return true
+        }
+        if (n.contains("টুল কী মুছো") || n.contains("tool key delete") || n.contains("delete tool key")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val name = text.substringAfter("মুছো").trim().ifBlank { text.substringAfter("delete").trim() }
+                VaultStore(app).deleteToolKey(name)
+                auditLog.append("tool_key_deleted", name)
+                speakThenListen(tr("কী মুছে ফেলা হয়েছে: $name", "Key deleted: $name"))
+            }
+            return true
+        }
         // Dashboard.
         if (n.contains("ড্যাশবোর্ড") || n.contains("dashboard")) {
             scope.launch {
                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val lastTask = taskJournal.list().lastOrNull()
+                val lastStatus = lastTask?.status?.ifBlank { if (lastTask.result.isBlank()) "queued" else "done" } ?: "none"
                 val reply = tr(
-                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}, এজেন্ট ${AgentCatalog.count()}। সীমা: ফোনে একসাথে 2-3টি এজেন্ট চলে, 1000টি অন কল।",
-                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Limit: phone runs 2-3 agents at once, 1000 on call."
+                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}, এজেন্ট ${AgentCatalog.count()}। শেষ কাজ: $lastStatus (${lastTask?.durationMs ?: 0}ms)। সীমা: ফোনে একসাথে 2-3টি এজেন্ট চলে, 1000টি অন কল।",
+                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Limit: phone runs 2-3 agents at once, 1000 on call."
                 )
                 speakThenListen(reply)
             }
