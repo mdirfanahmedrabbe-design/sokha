@@ -1,0 +1,30 @@
+name: Stage9 Apply
+on:
+  workflow_dispatch:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+      - name: Reconstruct patch
+        run: cat .stage9/patch.b64.* | base64 -d > /tmp/stage9.patch
+      - name: Apply patch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git apply /tmp/stage9.patch
+      - name: Commit changes
+        run: |
+          git add -A
+          git commit -m "Stage 9: close Stage 7/8 gaps"
+          git push
+      - name: Cleanup temporary files
+        run: |
+          rm -rf .stage9
+          rm -f .github/workflows/stage9-apply.yml
+          git add -A
+          git commit -m "Remove temporary Stage 9 apply workflow" || true
+          git push || true
