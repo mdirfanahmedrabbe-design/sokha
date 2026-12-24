@@ -114,6 +114,39 @@ class VaultStore(context: Context) {
         prefs.edit().putString(KEY_LOGINS, arr.toString()).apply()
     }
 
+    fun saveToolKey(toolName: String, key: String) {
+        val profile = loadProfile()
+        val extra = profile.extra.toMutableMap()
+        extra["tool:$toolName"] = key
+        saveProfile(profile.copy(extra = extra))
+        saveLogin(VaultLogin(site = "tool:$toolName", username = toolName, password = key))
+    }
+
+    fun saveCustomToolKey(toolName: String, key: String) = saveToolKey(toolName, key)
+    fun setToolKey(toolName: String, key: String) = saveToolKey(toolName, key)
+    fun putToolKey(toolName: String, key: String) = saveToolKey(toolName, key)
+
+    fun toolKey(toolName: String): String? {
+        val profile = loadProfile()
+        return profile.extra["tool:$toolName"]
+            ?: logins().firstOrNull { it.site.equals("tool:$toolName", true) }?.password
+    }
+
+    fun getToolKey(toolName: String): String? = toolKey(toolName)
+    fun customToolKey(toolName: String): String? = toolKey(toolName)
+    fun readToolKey(toolName: String): String? = toolKey(toolName)
+
+    fun deleteToolKey(toolName: String) {
+        val profile = loadProfile()
+        val extra = profile.extra.toMutableMap()
+        extra.remove("tool:$toolName")
+        saveProfile(profile.copy(extra = extra))
+        deleteLogin("tool:$toolName")
+    }
+
+    fun removeToolKey(toolName: String) = deleteToolKey(toolName)
+    fun clearToolKey(toolName: String) = deleteToolKey(toolName)
+
     companion object {
         private const val KEY_PROFILE = "profile"
         private const val KEY_LOGINS = "logins"

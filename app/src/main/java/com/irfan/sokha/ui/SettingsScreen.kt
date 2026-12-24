@@ -139,6 +139,18 @@ fun SettingsScreen(
 
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr(lang, "ব্যাকগ্রাউন্ড স্ব-মূল্যায়ন", "Background self-eval"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(tr(lang, "দিনে একবার কাজের সারাংশ তৈরি করে। ব্যাটারি ও নেটওয়ার্ক সীমা মেনে চলে।", "Builds a daily task summary. Respects battery and network limits."), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    Switch(checked = engine.prefs.backgroundWorkEnabled, onCheckedChange = { engine.scheduleBackgroundWork(it) })
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
                 Text(tr(lang, "অনুমতির অবস্থা", "Permission status"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Spacer(Modifier.height(6.dp))
                 StatusRow(tr(lang, "অ্যাক্সেসিবিলিটি (সখা কন্ট্রোলস)", "Accessibility (Sokha Controls)"), accessibilityOn, lang)
