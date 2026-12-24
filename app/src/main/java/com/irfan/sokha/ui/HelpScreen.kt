@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.irfan.sokha.BuildConfig
 
 @Composable
 fun HelpScreen(lang: String) {
@@ -69,6 +70,11 @@ fun HelpScreen(lang: String) {
                 }
             }
         }
+        Text(
+            text = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         TextButton(onClick = { uriHandler.openUri("https://aistudio.google.com/apikey") }) {
             Text(tr(lang, "ফ্রি জেমিনি কী নিন — aistudio.google.com/apikey", "Get a free Gemini key — aistudio.google.com/apikey"))
         }

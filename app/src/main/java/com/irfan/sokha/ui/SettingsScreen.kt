@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.irfan.sokha.BuildConfig
 import com.irfan.sokha.assistant.SokhaEngine
 
 @Composable
@@ -169,6 +170,16 @@ fun SettingsScreen(
                 Button(onClick = onReplayOnboarding, shape = RoundedCornerShape(50)) {
                     Text(tr(lang, "সেটআপ উইজার্ড আবার দেখুন", "Show setup wizard again"))
                 }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(tr(lang, "সংস্করণ", "Version"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Text("v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Text(tr(lang, "আপডেট চেক করতে চ্যাটে “আপডেট দেখো” বলুন।", "Say “আপডেট দেখো” in chat to check for updates."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 

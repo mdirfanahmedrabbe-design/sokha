@@ -28,6 +28,7 @@ import com.irfan.sokha.macro.MacroStore
 import com.irfan.sokha.skill.SkillStore
 import com.irfan.sokha.task.TaskJournal
 import com.irfan.sokha.task.UnknownTaskPipeline
+import com.irfan.sokha.task.UpdateChecker
 import com.irfan.sokha.task.GeminiUnknownTaskGateway
 import com.irfan.sokha.audit.AuditLog
 import com.irfan.sokha.worker.WorkScheduler
@@ -1193,6 +1194,15 @@ class SokhaEngine private constructor(private val app: Application) {
                     "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Background: ${if (prefs.backgroundWorkEnabled) "on" else "off"}. Limit: phone runs 2-3 agents at once, 1000 on call."
                 )
                 speakThenListen(reply)
+            }
+            return true
+        }
+        // Update check.
+        if (n.contains("আপডেট দেখো") || n.contains("নতুন আপডেট") || n.contains("update check") || n.contains("check update")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val msg = UpdateChecker.checkAndInstall(app, com.irfan.sokha.BuildConfig.VERSION_CODE)
+                speakThenListen(msg)
             }
             return true
         }
