@@ -1093,6 +1093,15 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             return true
         }
+        if (n.contains("ক্লিন করো") || n.contains("clean now") || n.contains("confirm clean")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val cleaner = com.irfan.sokha.storage.StorageCleaner(app)
+                val freed = cleaner.clean()
+                speakThenListen(tr("পরিষ্কার হয়েছে, ${com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(freed)} ফাঁকা হয়েছে।", "Cleaned, freed ${com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(freed)}."))
+            }
+            return true
+        }
         if (n.contains("স্টোরেজ পরিষ্কার") || n.contains("storage clean") || n.contains("clean storage")) {
             scope.launch {
                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
@@ -1593,6 +1602,17 @@ class SokhaEngine private constructor(private val app: Application) {
         val lesson = TaskRunnerPolicy.lessonText(goal, if (failed.isEmpty()) "সফল" else "আংশিক")
         try { lessonsStore.add(lesson) } catch (e: Exception) { }
         val report = TaskRunnerPolicy.report(did, worked, failed, lesson)
+        // Record task history.
+        try {
+            taskHistoryStore.add(com.irfan.sokha.task.TaskHistoryPolicy.Record(
+                id = java.util.UUID.randomUUID().toString().take(8),
+                goal = goal,
+                steps = did.toList(),
+                result = if (failed.isEmpty()) "সফল" else "আংশিক",
+                durationMs = System.currentTimeMillis() - startMs,
+                interrupted = aborted,
+            ))
+        } catch (e: Exception) { }
         addMessage(Role.SOKHA, report)
         speakThenListen(if (aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখুন।", "Done. See report."))
     }
