@@ -1,1 +1,106 @@
-$(cat /tmp/sokha_stage16.patch)
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -136,20 +136,21 @@
+     val memoryStore by lazy { MemoryStore(app) }
+     val unknownTaskPipeline by lazy { UnknownTaskPipeline(GeminiUnknownTaskGateway(prefs), taskJournal, auditLog, memoryStore) }
+     val instructionStore by lazy { InstructionStore(app) }
+     val scheduleStore by lazy { ScheduleStore(app) }
+     val accountStore by lazy { AccountStore(app) }
+     val backupManager by lazy { BackupManager(app) }
+     val googleAuthManager by lazy { GoogleAuthManagerStub() }
+     val waAutomation by lazy { WhatsAppAutomation(app) }
+     val autoSendStore by lazy { AutoSendStore(app) }
+     val lessonsStore by lazy { LessonsStore(app) }
++    val taskHistoryStore by lazy { com.irfan.sokha.task.TaskHistoryStore(app) }
+     val expenseStore by lazy { ExpenseStore(app) }
+     val notesStore by lazy { NotesStore(app) }
+     val appController by lazy { AppController(app) }
+     val appTriggerStore by lazy { AppTriggerStore(app) }
+     val appPermissionStore by lazy { AppPermissionStore(app) }
+     val macroStore by lazy { MacroStore(app) }
+     val skillStore by lazy { SkillStore(app) }
+     val taskJournal by lazy { TaskJournal(app) }
+     val auditLog by lazy { AuditLog(app) }
+     val decisionStore by lazy { DecisionStore(app) }
+@@ -642,20 +643,21 @@
+             speakThenListen(tr("ম্যাক্রো চালাচ্ছি: ${macro.name}", "Running macro: ${macro.name}"))
+             return
+         }
+         val lower = text.lowercase()
+         if (lower.startsWith("call ") || lower.startsWith("কল ")) {
+             speakThenListen(tr("কল করছি।", "Calling."))
+             return
+         }
+         // Stage 7: skill library, task journal, memory upgrades, decisions, automation, tools, audit, dashboard, honest limits.
+         if (handleStage8(text, gen)) return
++        if (handleStage16(text, gen)) return
+         if (handleStage7(text, gen)) return
+ 
+         // Offline first: remember facts, add timed tasks, reminders and custom app triggers.
+         val remember = MemoryPolicy.parseRemember(text)
+         if (remember != null) {
+             scope.launch { runRemember(remember, gen) }
+             return
+         }
+         val parsedSchedule = try { ScheduleParser.parse(text, System.currentTimeMillis()) } catch (e: Exception) { null }
+         if (parsedSchedule != null) {
+@@ -1062,20 +1064,59 @@
+             scope.launch {
+                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                 runAutonomousTask(goal.ifBlank { text }, gen)
+             }
+             return true
+         }
+         return false
+     }
+ 
+     /**
++     * Stage 16 command handling. Returns true if the command was handled here.
++     */
++    private fun handleStage16(text: String, gen: Long): Boolean {
++        val n = OfflineCommandParser.normalize(text)
++        if (n.contains("শেষ কাজের রিপোর্ট") || n.contains("last task report") || n.contains("task report")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val r = taskHistoryStore.last()
++                val reply = r?.let { com.irfan.sokha.task.TaskHistoryPolicy.formatReport(it) }
++                    ?: tr("এখনো কোনো কাজ নেই।", "No task yet.")
++                speakThenListen(reply)
++            }
++            return true
++        }
++        if (n.contains("কাজের তালিকা") || n.contains("task list") || n.contains("task history")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val list = com.irfan.sokha.task.TaskHistoryPolicy.formatList(taskHistoryStore.list())
++                speakThenListen(list)
++            }
++            return true
++        }
++        if (n.contains("স্টোরেজ পরিষ্কার") || n.contains("storage clean") || n.contains("clean storage")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val cleaner = com.irfan.sokha.storage.StorageCleaner(app)
++                val items = cleaner.scan()
++                if (items.isEmpty()) {
++                    speakThenListen(tr("পরিষ্কার করার মতো কিছু নেই।", "Nothing to clean."))
++                } else {
++                    speakThenListen(tr("পরিষ্কার করার জন্য ${items.size} টি আইটেম পাওয়া গেছে। নিশ্চিত করতে ‘হ্যাঁ’ বলুন।", "Found ${items.size} items to clean. Say yes to confirm."))
++                }
++            }
++            return true
++        }
++        return false
++    }
++
++    /**
+      * Stage 7 command handling. Returns true if the command was handled here.
+      */
+     private fun handleStage7(text: String, gen: Long): Boolean {
+         val n = OfflineCommandParser.normalize(text)
+         val lower = text.lowercase()
+         // Help list of main commands.
+         if (n.contains("সাহায্য") || n.contains("help") || n.contains("কমান্ড")) {
+             scope.launch {
+                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                 val reply = tr(
