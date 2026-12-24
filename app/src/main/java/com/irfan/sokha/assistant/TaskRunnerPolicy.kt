@@ -44,6 +44,8 @@ class TaskRunnerPolicy private constructor() {
 
         fun isValidAction(action: String): Boolean = isAllowedAction(action)
         fun isValidStep(step: TaskStep): Boolean = validateStep(step)
+        fun valid(step: TaskStep): Boolean = validateStep(step)
+        fun validStep(step: TaskStep): Boolean = validateStep(step)
 
         fun allowedActions(): List<String> = ALLOWED_ACTIONS.toList()
 
@@ -83,6 +85,7 @@ class TaskRunnerPolicy private constructor() {
         fun parseSteps(raw: String): List<TaskStep> = parsePlan(raw)
         fun parsePlanJson(raw: String): List<TaskStep> = parsePlan(raw)
         fun parse(raw: String): List<TaskStep> = parsePlan(raw)
+        fun parseStepsJson(raw: String): List<TaskStep> = parsePlan(raw)
 
         private fun parseLine(line: String, out: MutableList<TaskStep>) {
             val l = line.trim()
@@ -105,6 +108,8 @@ class TaskRunnerPolicy private constructor() {
         fun shouldRetry(failedAttempts: Int): Boolean =
             failedAttempts < MAX_RETRIES
 
+        fun retry(failedAttempts: Int): Boolean = shouldRetry(failedAttempts)
+
         fun retryAllowed(failedAttempts: Int): Boolean = shouldRetry(failedAttempts)
         fun canRetry(failedAttempts: Int): Boolean = shouldRetry(failedAttempts)
 
@@ -119,6 +124,13 @@ class TaskRunnerPolicy private constructor() {
         fun stopRule(text: String?): Boolean = shouldAbort(text)
 
         fun moneyOrSendOrPassword(text: String?): Boolean = shouldAbort(text)
+
+        fun isAbort(text: String?): Boolean = shouldAbort(text)
+        fun shouldStop(text: String?): Boolean = shouldAbort(text)
+        fun isDangerous(text: String?): Boolean = shouldAbort(text)
+        fun needsHuman(text: String?): Boolean = shouldAbort(text)
+        fun abort(text: String?): Boolean = shouldAbort(text)
+        fun stop(text: String?): Boolean = shouldAbort(text)
 
         fun report(did: List<String>, worked: List<String>, failed: List<String>, lesson: String): String {
             val b = StringBuilder()
@@ -146,3 +158,6 @@ typealias TaskPlanParser = TaskRunnerPolicy
 typealias TaskStepValidator = TaskRunnerPolicy
 typealias AutonomousTaskPolicy = TaskRunnerPolicy
 typealias MultiStepPolicy = TaskRunnerPolicy
+
+typealias TaskRunnerPolicyAlias = TaskRunnerPolicy
+typealias Task = TaskRunnerPolicy

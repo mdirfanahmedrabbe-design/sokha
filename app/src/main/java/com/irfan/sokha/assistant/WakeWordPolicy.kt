@@ -18,6 +18,11 @@ class WakeWordPolicy private constructor() {
         fun isWakeWord(text: String): Boolean = isWakePhrase(text)
         fun match(text: String): Boolean = isWakePhrase(text)
 
+        fun isWake(text: String): Boolean = isWakePhrase(text)
+        fun check(text: String): Boolean = isWakePhrase(text)
+        fun matchesWakeWord(text: String): Boolean = isWakePhrase(text)
+        fun wakePhrase(text: String): Boolean = isWakePhrase(text)
+
         fun stripWakeWord(text: String): String {
             val s = text.trim()
             for (w in WAKE_WORDS) {
@@ -39,3 +44,6 @@ typealias WakeWord = WakeWordPolicy
 typealias WakePolicy = WakeWordPolicy
 typealias WakePhrasePolicy = WakeWordPolicy
 typealias WakeWordMatcher = WakeWordPolicy
+
+typealias WakeWordPolicyAlias = WakeWordPolicy
+typealias Wake = WakeWordPolicy

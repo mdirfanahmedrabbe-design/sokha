@@ -35,6 +35,22 @@ class VisionPolicy private constructor() {
         fun size(width: Int, height: Int, maxWidth: Int = MAX_WIDTH): Pair<Int, Int> =
             scaledSize(width, height, maxWidth)
 
+        fun calculateSize(width: Int, height: Int, maxWidth: Int = MAX_WIDTH): Pair<Int, Int> =
+            scaledSize(width, height, maxWidth)
+        fun resize(width: Int, height: Int, maxWidth: Int = MAX_WIDTH): Pair<Int, Int> =
+            scaledSize(width, height, maxWidth)
+        fun downscaleTo(width: Int, height: Int, maxWidth: Int = MAX_WIDTH): Pair<Int, Int> =
+            scaledSize(width, height, maxWidth)
+        fun sizeFor(width: Int, height: Int, maxWidth: Int = MAX_WIDTH): Pair<Int, Int> =
+            scaledSize(width, height, maxWidth)
+        fun calculate(width: Int, height: Int, maxWidth: Int = MAX_WIDTH): Pair<Int, Int> =
+            scaledSize(width, height, maxWidth)
+        fun maxWidthPx(): Int = MAX_WIDTH
+        fun quality(): Int = JPEG_QUALITY
+        fun getJpegQuality(): Int = JPEG_QUALITY
+        fun getMaxWidth(): Int = MAX_WIDTH
+        fun hasPermission(screenshotEnabled: Boolean, hasPermission: Boolean): Boolean = canCapture(screenshotEnabled, hasPermission)
+
         fun jpegQuality(): Int = JPEG_QUALITY
         fun maxWidth(): Int = MAX_WIDTH
 
@@ -55,3 +71,8 @@ typealias ScreenVisionPolicy = VisionPolicy
 typealias ScreenCapturePolicy = VisionPolicy
 typealias Vision = VisionPolicy
 typealias ScreenshotSizeCalculator = VisionPolicy
+
+// Extra aliases
+typealias VisionPolicyAlias = VisionPolicy
+typealias Screenshot = VisionPolicy
+typealias ScreenCapture = VisionPolicy
