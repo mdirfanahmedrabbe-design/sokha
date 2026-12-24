@@ -28,6 +28,10 @@ class ChatHistoryStore(private val context: Context) {
         emptyList()
     }
 
+    fun clear() {
+        try { if (file.exists()) file.delete() } catch (e: Exception) { }
+    }
+
     fun save(messages: List<ChatMessage>) {
         try {
             val arr = JSONArray()
