@@ -1,0 +1,74 @@
+nabled(it) && (it.nameBn.lowercase().contains(q) || it.category.lowercase().contains(q) || it.skillTags.any { t -> t.lowercase().contains(q) } || it.descriptionBn.lowercase().contains(q)) }
++    }
++
++    fun isEnabled(agent: Agent): Boolean = !disabled.contains(agent.id)
++
++    fun setEnabled(nameOrId: String, enabled: Boolean): Boolean {
++        val a = find(nameOrId) ?: return false
++        if (enabled) disabled.remove(a.id) else disabled.add(a.id)
++        return true
++    }
++
++    fun select(task: String, max: Int = 5): List<Agent> {
++        val tokens = task.split(Regex("\\s+")).map { it.trim() }.filter { it.length > 1 }
++        val candidates = all().filter { isEnabled(it) }
++        val scored = candidates.map { a ->
++            val score = tokens.sumOf { t ->
++                var s = 0
++                if (a.nameBn.contains(t, ignoreCase = true)) s += 3
++                if (a.category.contains(t, ignoreCase = true)) s += 2
++                if (a.skillTags.any { it.contains(t, ignoreCase = true) }) s += 2
++                if (a.descriptionBn.contains(t, ignoreCase = true)) s += 1
++                s 
++            }
++            score to a
++        }.sortedWith(compareByDescending<Pair<Int, Agent>> { it.first }.thenBy { it.second.id })
++        val chosen = if (scored.any { it.first > 0 }) scored.filter { it.first > 0 }.take(max.coerceIn(2, 5)) else scored.take(max.coerceIn(2, 5))
++        return chosen.map { it.second }.ifEmpty { candidates.take(2) }
++    }
++
++
++class AgentOrchestrator(
++    private val gateway: AgentGateway,
++    private val auditLog: AuditLog? = null,
++    private val taskJournal: TaskJournal? = null,
++    private val memoryStore: MemoryStore? = null,
++    private val engine: SokhaEngine? = null,
++) {
++    var lastResult: TeamResult? = null
++
++    suspend fun run(task: String, singleAgentName: String? = null, force: Boolean = false, sharedContext: String = ""): TeamResult {
++        val start = System.currentTimeMillis()
++        val agents = if (!singleAgentName.isNullOrBlank()) {
++            AgentCatalog.find(singleAgentName)?.let { listOf(it) } ?: AgentCatalog.select(task, 3)
++        } else {
++            AgentCatalog.select(task, 5)
++        }
++        val candidates = if (agents.size > 5) agents.take(5) else agents
++        val chosenIds = try { gateway.chooseAgents(task, candidates.take(8).ifEmpty { AgentCatalog.all().take(8) }) } catch (e: Exception) { candidates.map { it.id } }
++        val chosen = (candidates.take(8).ifEmpty { AgentCatalog.all().take(8) }).filter { chosenIds.contains(it.id) }.ifEmpty { candidates.take(3) }.take(5)
++        val finalAgents = if (chosen.size < 2 && singleAgentName.isNullOrBlank()) chosen + AgentCatalog.all().take(2 - chosen.size) else chosen
++        val taskEntryId = "t" + System.currentTimeMillis().toString(36)
++        try { taskJournal?.add(com.irfan.sokha.task.TaskEntry(id = taskEntryId, asked = task, plan = "team: " + finalAgents.joinToString { it.nameBn }, atMs = start)) } catch (e: Exception) { }
++
++        val runs = mutableListOf<AgentRun>()
++        val missing = mutableListOf<String>()
++        for (agent in finalAgents) {
++            var output = ""
++            var success = false
++            var error: String? = null
++            repeat(2) { attempt ->
++                if (success) return@repeat
++                try {
++                    output = gateway.runAgent(agent, task, sharedContext)
++                    success = true
++                } catch (e: Exception) {
++                    error = e.message ?: "error"
++                    if (attempt == 0) try { kotlinx.coroutines.delay(300) } catch (ex: Exception) { }
++                }
++            }
++            if (!success) missing.add(agent.nameBn)
++            runs.add(AgentRun(agent, output, success, error))
++            try { auditLog?.append("agent_run", "${agent.id} ${agent.nameBn}: ${if (success) output.take(80) else "failed: $error"}") } catch (e: Exception) { }
++        }
++ 
