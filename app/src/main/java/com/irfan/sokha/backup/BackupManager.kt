@@ -12,6 +12,7 @@ import com.irfan.sokha.memory.LessonsStore
 import com.irfan.sokha.memory.MemoryStore
 import com.irfan.sokha.notes.NotesStore
 import com.irfan.sokha.schedule.ScheduleStore
+import com.irfan.sokha.task.TaskHistoryStore
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -25,6 +26,7 @@ class BackupManager(private val context: Context) {
     private val expenseStore = ExpenseStore(appContext)
     private val notesStore = NotesStore(appContext)
     private val lessonsStore = LessonsStore(appContext)
+    private val taskHistoryStore = TaskHistoryStore(appContext)
     private val prefs = SokhaPrefs(appContext)
     private val accountStore = AccountStore(appContext)
 
@@ -50,14 +52,13 @@ class BackupManager(private val context: Context) {
                 expenses = expenseStore.exportJson(),
                 notes = notesStore.exportJson(),
                 lessons = lessonsStore.exportJson(),
+                taskHistory = taskHistoryStore.exportJson(),
             )
             val json = BackupPolicy.toJson(data)
             val name = "sokha_backup_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.json"
-            // External files dir (app-private, always writable).
             val extDir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
             val f1 = File(extDir, name)
             f1.writeText(json)
-            // Downloads/Sokha/backups (best effort).
             try {
                 val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 val dir = File(downloads, "Sokha/backups")
@@ -77,10 +78,8 @@ class BackupManager(private val context: Context) {
                 put("memories", org.json.JSONArray(data.memories))
                 put("sessions", org.json.JSONArray(data.sessions))
             }.toString())
-            // instructions
             try {
                 val rules = com.irfan.sokha.instructions.InstructionPolicy.fromJson(data.instructions)
-                // replace all
                 for (r in instructionStore.rules()) instructionStore.delete(r.id)
                 for (r in rules) instructionStore.add(r.text, r.enabled)
             } catch (e: Exception) { }
@@ -90,7 +89,6 @@ class BackupManager(private val context: Context) {
             prefs.lightMode = data.settings.lightMode
             prefs.ttsEnabled = data.settings.ttsEnabled
             prefs.backgroundWorkEnabled = data.settings.backgroundWorkEnabled
-            // schedules (replace file content, then reload not needed)
             try {
                 val f = java.io.File(appContext.filesDir, "sokha_schedule.json")
                 f.writeText(data.schedules)
@@ -98,7 +96,7 @@ class BackupManager(private val context: Context) {
             expenseStore.importJson(data.expenses)
             notesStore.importJson(data.notes)
             lessonsStore.importJson(data.lessons)
-            // agent enabled state
+            taskHistoryStore.importJson(data.taskHistory)
             try {
                 val enabled = data.agentEnabled.toSet()
                 for (a in AgentCatalog.all()) {
