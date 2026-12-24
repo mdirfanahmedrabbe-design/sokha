@@ -23,10 +23,13 @@ jobs:
       - name: Apply changes
         run: |
           python3 .stage10/apply.py && echo "Apply OK"
+          echo "=== DIFF ==="
+          git diff --stat
+          git diff app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt | head -40
       - name: Compile
         run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
       - name: Test
-        run: ./gradlew :app:testDebugUnitTest --offline --no-daemon 2>&1 | tail -40
+        run: ./gradlew :app:testDebugUnitTest --offline --no-daemon
       - name: Commit and push
         if: success()
         run: |
