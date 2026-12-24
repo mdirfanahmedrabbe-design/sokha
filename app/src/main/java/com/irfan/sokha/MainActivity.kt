@@ -22,12 +22,24 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_START_SESSION = "com.irfan.sokha.action.START_SESSION"
         const val ACTION_STOP_SESSION = "com.irfan.sokha.action.STOP_SESSION"
+        const val ACTION_REQUEST_SCREEN_CAPTURE = "com.irfan.sokha.action.REQUEST_SCREEN_CAPTURE"
         const val EXTRA_COMMAND = "sokha_task_command"
     }
 
     private lateinit var engine: SokhaEngine
+    private var pendingScreenCapturePermission = false
 
     private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (pendingScreenCapturePermission) {
+            pendingScreenCapturePermission = false
+            if (result.resultCode == RESULT_OK && result.data != null) {
+                com.irfan.sokha.service.ScreenCaptureService.start(this, result.data)
+                engine.addNotice("স্ক্রিন ক্যাপচার চালু হয়েছে।", "Screen capture is on.")
+            } else {
+                engine.addNotice("স্ক্রিন ক্যাপচারের অনুমতি দেওয়া হয়নি।", "Screen capture permission was not granted.")
+            }
+            return@registerForActivityResult
+        }
         if (result.resultCode == RESULT_OK && result.data != null) {
             engine.startSession(result.data)
         } else {
@@ -59,6 +71,16 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.irfan.sokha.service.WakeWordService.appInForeground = true
+    }
+
+    override fun onStop() {
+        com.irfan.sokha.service.WakeWordService.appInForeground = false
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -87,6 +109,25 @@ class MainActivity : ComponentActivity() {
                 intent.action = null
                 engine.stopSession(engine.tr("সেশন বন্ধ করা হয়েছে।", "Session stopped."))
             }
+            ACTION_REQUEST_SCREEN_CAPTURE -> {
+                intent.action = null
+                requestScreenCapturePermission()
+            }
+        }
+    }
+
+    private fun requestScreenCapturePermission() {
+        if (engine.prefs.screenshotEnabled) {
+            pendingScreenCapturePermission = true
+            try {
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            } catch (e: Exception) {
+                pendingScreenCapturePermission = false
+                engine.addNotice("স্ক্রিন ক্যাপচার চালু করা যায়নি।", "Could not start screen capture.")
+            }
+        } else {
+            engine.addNotice("আগে স্ক্রিনশট অপশন চালু করুন।", "Turn on the screenshot option first.")
         }
     }
 
