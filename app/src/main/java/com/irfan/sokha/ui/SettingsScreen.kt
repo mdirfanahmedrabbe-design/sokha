@@ -22,6 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,7 +32,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.irfan.sokha.BuildConfig
+import android.content.Intent
+import com.irfan.sokha.MainActivity
 import com.irfan.sokha.assistant.SokhaEngine
+import com.irfan.sokha.service.ScreenCaptureService
+import com.irfan.sokha.service.WakeWordService
 
 @Composable
 fun SettingsScreen(
@@ -146,6 +153,86 @@ fun SettingsScreen(
                         Text(tr(lang, "দিনে একবার কাজের সারাংশ তৈরি করে। ব্যাটারি ও নেটওয়ার্ক সীমা মেনে চলে।", "Builds a daily task summary. Respects battery and network limits."), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                     Switch(checked = engine.prefs.backgroundWorkEnabled, onCheckedChange = { engine.scheduleBackgroundWork(it) })
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(tr(lang, "অটো-সেন্ড (হোয়াটসঅ্যাপ)", "Auto-send (WhatsApp)"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr(lang, "গ্লোবাল অটো-সেন্ড", "Global auto-send"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(tr(lang, "চালু থাকলে নির্বাচিত কন্টাক্টে সরাসরি পাঠায়।", "Sends directly to selected contacts when on."), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    Switch(checked = engine.autoSendStore.isGlobalEnabled(), onCheckedChange = { engine.autoSendStore.setGlobal(it) })
+                }
+                Spacer(Modifier.height(8.dp))
+                var newContact by remember { mutableStateOf("") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = newContact,
+                        onValueChange = { newContact = it },
+                        label = { Text(tr(lang, "কন্টাক্ট", "Contact")) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = { if (newContact.isNotBlank()) { engine.autoSendStore.setContact(newContact, true); newContact = "" } }) {
+                        Text(tr(lang, "যোগ", "Add"))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                engine.autoSendStore.contacts().forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Text(c, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                        OutlinedButton(onClick = { engine.autoSendStore.setContact(c, false) }) { Text(tr(lang, "বন্ধ", "Off")) }
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr(lang, "ওয়েক ওয়ার্ড (সখা)", "Wake word (Sokha)"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(
+                            tr(lang, "চালু থাকলে স্ক্রিন অন ও অ্যাপ সামনে/চার্জে থাকলে সখা শুনবে। ব্যাটারি বেশি খরচ হয়; স্ক্রিন বন্ধ হলে থেমে যায়। ফোনের নিজস্ব বাংলা ভয়েস ডেটা থাকতে হবে।", "Listens only while the screen is on and the app is foreground or charging. Uses more battery; stops when the screen is off. The phone's own Bengali speech data must be installed."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                    Switch(
+                        checked = prefs.wakeWordEnabled,
+                        onCheckedChange = { checked ->
+                            prefs.wakeWordEnabled = checked
+                            if (checked) WakeWordService.start(context) else WakeWordService.stop(context)
+                        }
+                    )
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(tr(lang, "স্ক্রিন ক্যাপচারের অনুমতি", "Screen capture permission"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    tr(lang, "অনুমতি না থাকলে ‘স্ক্রিনে কী আছে’ কাজ করবে না।", "Vision will not work without permission."),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val i = Intent(context, MainActivity::class.java).apply {
+                            action = MainActivity.ACTION_REQUEST_SCREEN_CAPTURE
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(i)
+                    }) { Text(tr(lang, "অনুমতি চাই", "Request permission")) }
+                    OutlinedButton(onClick = { ScreenCaptureService.stop(context) }) { Text(tr(lang, "বন্ধ", "Stop")) }
                 }
             }
         }
