@@ -1,5 +1,0 @@
-+        assertTrue(result.finalAnswer.contains("step1"))
-+        assertTrue(result.finalAnswer.contains("step2"))
-+    }
-+}
-\ No newline at end of file
