@@ -38,11 +38,17 @@ jobs:
           fi
           chmod +x ./gradlew
 
+      - name: Decode upload keystore
+        run: |
+          set -e
+          base64 -d ci/upload-keystore.b64 > ci/upload-keystore.jks
+          ls -l ci/upload-keystore.jks
+
       - name: Unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace -PversionCode=$(( ${{ github.run_number }} + 1000 )) -PversionName=1.${{ github.run_number }}
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleDebug --no-daemon --stacktrace -PversionCode=$(( ${{ github.run_number }} + 1000 )) -PversionName=1.${{ github.run_number }}
 
       - name: Publish APK to android-latest release
         env:
@@ -52,11 +58,12 @@ jobs:
           set -e
           cp app/build/outputs/apk/debug/app-debug.apk ./app-debug.apk
           ls -l ./app-debug.apk
+          VERSION_CODE=$(( ${{ github.run_number }} + 1000 ))
           if gh release view android-latest >/dev/null 2>&1; then
             echo "Release android-latest exists"
           else
-            gh release create android-latest --title "সখা (Sokha) — latest debug build" --notes "Automatic debug build of সখা (Sokha). Download app-debug.apk and install it on Android 8.0+." --latest
+            gh release create android-latest --title "সখা (Sokha) — latest debug build" --notes "Automatic debug build of সখা (Sokha). Download app-debug.apk and install it on Android 8.0+.\n\nversionCode=$VERSION_CODE" --latest
           fi
           gh release upload android-latest ./app-debug.apk --clobber
-          gh release edit android-latest --latest
+          gh release edit android-latest --notes "Automatic debug build of সখা (Sokha). Download app-debug.apk and install it on Android 8.0+.\n\nversionCode=$VERSION_CODE" --latest
           gh release view android-latest

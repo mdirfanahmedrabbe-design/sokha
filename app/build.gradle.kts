@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Version from Gradle properties (CI passes -PversionCode/-PversionName); sane defaults for local builds.
+val versionCodeProp = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+val versionNameProp = (project.findProperty("versionName") as String?) ?: "1.0.0"
 
 android {
     namespace = "com.irfan.sokha"
@@ -12,16 +18,41 @@ android {
         applicationId = "com.irfan.sokha"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = versionCodeProp
+        versionName = versionNameProp
+    }
+
+    // Load signing config from ci/keystore.properties when the keystore file exists.
+    val keystorePropsFile = rootProject.file("ci/keystore.properties")
+    val hasKeystore = keystorePropsFile.exists()
+    val keystoreProps = Properties()
+    if (hasKeystore) {
+        keystorePropsFile.inputStream().use { keystoreProps.load(it) }
+    }
+    val keystoreFile = if (hasKeystore) {
+        rootProject.file("ci/" + (keystoreProps.getProperty("storeFile") ?: "upload-keystore.jks"))
+    } else null
+    val signingReady = keystoreFile != null && keystoreFile.exists()
+
+    signingConfigs {
+        if (signingReady) {
+            create("upload") {
+                storeFile = keystoreFile
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            if (signingReady) signingConfig = signingConfigs.getByName("upload")
         }
         release {
             isMinifyEnabled = false
+            if (signingReady) signingConfig = signingConfigs.getByName("upload")
         }
     }
 
@@ -36,6 +67,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
