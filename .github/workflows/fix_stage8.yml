@@ -1,0 +1,34 @@
+name: Fix Stage 8
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fix and cleanup
+        run: |
+          set -e
+          f=app/src/main/java/com/irfan/sokha/agent/Agent.kt
+          last=$(grep -v '^[[:space:]]*$' "$f" | tail -1)
+          if [ "$last" != "}" ]; then
+            printf '\n}\n' >> "$f"
+          fi
+          rm -f stage8.patch stage8.b64 stage8_combined.patch stage8_part_aa.b64
+          rm -f stage8_small_* stage8_chunk_* stage8_part_*
+          rm -f test_placeholder.txt test_size.txt test_size2.txt test_small.txt tmp_test_5k.txt tmp_test_small.txt
+          rm -f .github/workflows/apply_stage8.yml
+          rm -f .github/workflows/fix_stage8.yml
+          git config user.email "actions@github.com"
+          git config user.name "github-actions"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "Fix Agent.kt closing brace and cleanup temp files"
+          git push
