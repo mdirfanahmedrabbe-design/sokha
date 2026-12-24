@@ -11,6 +11,9 @@ jobs:
       - name: Reconstruct patch
         run: |
           cat stage8_small_a* > stage8_combined.b64
+          # Remove all padding then re-pad to multiple of 4
+          tr -d '=' < stage8_combined.b64 > stage8_nopad.b64
+          python3 -c "import sys; d=open('stage8_nopad.b64').read().strip(); pad=(-len(d))%4; open('stage8_combined.b64','w').write(d+'='*pad)"
           base64 -d stage8_combined.b64 > stage8_combined.patch
           echo "Patch size: $(wc -c < stage8_combined.patch)"
       - name: Apply patch
