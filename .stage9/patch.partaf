@@ -47,7 +47,7 @@
 +
 +    fun parseMemoryCommand(raw: String): MemoryFollowUp = parseMemoryFollowUp(raw)
 +    fun parseMemoryFollowup(raw: String): MemoryFollowUp = parseMemoryFollowUp(raw)
- }
++}
 diff --git a/app/src/main/java/com/irfan/sokha/memory/MemoryStore.kt b/app/src/main/java/com/irfan/sokha/memory/MemoryStore.kt
 index 1f9fdc4..202834e 100644
 --- a/app/src/main/java/com/irfan/sokha/memory/MemoryStore.kt
