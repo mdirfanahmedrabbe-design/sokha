@@ -1,0 +1,77 @@
+diff --git a/app/src/main/java/com/irfan/sokha/agent/Agent.kt b/app/src/main/java/com/irfan/sokha/agent/Agent.kt
+new file mode 100644
+index 0000000..2147f5c
+--- /dev/null
++++ b/app/src/main/java/com/irfan/sokha/agent/Agent.kt
+@@ -0,0 +1,219 @@
++package com.irfan.sokha.agent
++
++import com.irfan.sokha.assistant.SokhaEngine
++import com.irfan.sokha.audit.AuditLog
++import com.irfan.sokha.memory.MemoryStore
++import com.irfan.sokha.task.TaskJournal
++import kotlinx.coroutines.delay
++import java.util.concurrent.ConcurrentHashMap
++
++data class Agent(
++    val id: String,
++    val nameBn: String,
++    val key: String,
++    val category: String,
++    val descriptionBn: String,
++    val skillTags: List<String>,
++    val allowedTools: List<String>,
++    val permissionLevel: Int,
++    val memoryScope: String,
++) {
++    val rolePrompt: String
++        get() = "তুমি $nameBn, $category বিভাগের একজন সহায়ক। $descriptionBn তুমি শুধু পরামর্শ দেবে এবং কোনো কাজ সম্পন্ন হয়েছে বলবে না যদি টুল না চলে।"
++}
++
++data class AgentRun(
++    val agent: Agent,
++    val output: String,
++    val success: Boolean,
++    val error: String? = null,
++)
++
++data class TeamResult(
++    val task: String,
++    val agents: List<Agent>,
++    val runs: List<AgentRun>,
++    val finalAnswer: String,
++    val missing: List<String> = emptyList(),
++    val durationMs: Long = 0L,
++)
++
++interface AgentGateway {
++    suspend fun chooseAgents(task: String, candidates: List<Agent>): List<String>
++    suspend fun runAgent(agent: Agent, task: String, sharedContext: String): String
++    suspend fun merge(task: String, runs: List<AgentRun>): String
++}
++
++class GeminiAgentGateway(
++    private val prefs: com.irfan.sokha.data.SokhaPrefs,
++) : AgentGateway {
++    private fun key(): String? = com.irfan.sokha.ai.KeyRotation.pick(prefs.keys, prefs.currentKeyId, System.currentTimeMillis())?.key
++
++    override suspend fun chooseAgents(task: String, candidates: List<Agent>): List<String> {
++        val k = key() ?: return candidates.take(3).map { it.id }
++        val list = candidates.joinToString("\n") { "${it.id}: ${it.nameBn} (${it.category}) tags=${it.skillTags.joinToString(",")}" }
++        val prompt = "তুমি এজেন্ট নির্বাচক। কাজ: $task\nএজেন্টগুলো:\n$list\nসবচেয়ে প্রাসঙ্গিক 2 থেকে 5টির id JSON array হিসেবে দাও। শুধু JSON array।"
++        val res = com.irfan.sokha.ai.GeminiClient.generate(k, "gemini-2.5-flash-lite", prompt, listOf(com.irfan.sokha.ai.GeminiClient.Turn("user", task)), null, 20_000)
++        val text = com.irfan.sokha.ai.GeminiClient.extractText(res.body) ?: return candidates.take(3).map { it.id }
++        val ids = try {
++            val arr = org.json.JSONArray(text.trim().removePrefix("```json").removeSuffix("```").trim())
++            (0 until arr.length()).map { arr.optString(it) }
++        } catch (e: Exception) {
++            Regex("\"([^\"]+)\"").findAll(text).map { it.groupValues[1] }.toList()
++        }
++        return ids.ifEmpty { candidates.take(3).map { it.id } }
++    }
++
++    override suspend fun runAgent(agent: Agent, task: String, sharedContext: String): String {
++        val k = key() ?: throw IllegalStateException("no key")
++        val prompt = "তুমি ${agent.nameBn}। ${agent.rolePrompt}\nকাজ: $task\nপ্রসঙ্গ: $sharedContext\nবাংলায় সংক্ষিপ্ত উত্তর দাও, সর্বোচ্চ 6 বাক্য। কোনো কাজ সম্পন্ন হয়েছে বলবে না যদি টুল না চলে।"
++        val res = com.irfan.sokha.ai.GeminiClient.generate(k, prefs.model, prompt, listOf(com.irfan.sokha.ai.GeminiClient.Turn("user", task)), null, 30_000)
++    
