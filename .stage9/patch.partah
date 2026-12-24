@@ -1,0 +1,100 @@
++    fun saveCustomToolKey(toolName: String, key: String) = saveToolKey(toolName, key)
++    fun setToolKey(toolName: String, key: String) = saveToolKey(toolName, key)
++    fun putToolKey(toolName: String, key: String) = saveToolKey(toolName, key)
++
++    fun toolKey(toolName: String): String? {
++        val profile = loadProfile()
++        return profile.extra["tool:$toolName"]
++            ?: logins().firstOrNull { it.site.equals("tool:$toolName", true) }?.password
++    }
++
++    fun getToolKey(toolName: String): String? = toolKey(toolName)
++    fun customToolKey(toolName: String): String? = toolKey(toolName)
++    fun readToolKey(toolName: String): String? = toolKey(toolName)
++
++    fun deleteToolKey(toolName: String) {
++        val profile = loadProfile()
++        val extra = profile.extra.toMutableMap()
++        extra.remove("tool:$toolName")
++        saveProfile(profile.copy(extra = extra))
++        deleteLogin("tool:$toolName")
++    }
++
++    fun removeToolKey(toolName: String) = deleteToolKey(toolName)
++    fun clearToolKey(toolName: String) = deleteToolKey(toolName)
++
+     companion object {
+         private const val KEY_PROFILE = "profile"
+         private const val KEY_LOGINS = "logins"
+diff --git a/app/src/main/java/com/irfan/sokha/worker/WorkScheduler.kt b/app/src/main/java/com/irfan/sokha/worker/WorkScheduler.kt
+new file mode 100644
+index 0000000..a41982b
+--- /dev/null
++++ b/app/src/main/java/com/irfan/sokha/worker/WorkScheduler.kt
+@@ -0,0 +1,40 @@
++package com.irfan.sokha.worker
++
++import android.content.Context
++import androidx.work.Constraints
++import androidx.work.ExistingPeriodicWorkPolicy
++import androidx.work.ExistingWorkPolicy
++import androidx.work.NetworkType
++import androidx.work.OneTimeWorkRequestBuilder
++import androidx.work.PeriodicWorkRequestBuilder
++import androidx.work.WorkManager
++import java.util.concurrent.TimeUnit
++
++object WorkScheduler {
++    const val SELF_EVAL_WORK = "sokha_self_eval"
++    const val AUTOMATION_WORK = "sokha_automation_queue"
++
++    fun scheduleSelfEval(context: Context, enabled: Boolean) {
++        val wm = WorkManager.getInstance(context.applicationContext)
++        if (!enabled) {
++            wm.cancelUniqueWork(SELF_EVAL_WORK)
++            return
++        }
++        val constraints = Constraints.Builder()
++            .setRequiresBatteryNotLow(true)
++            .setRequiredNetworkType(NetworkType.CONNECTED)
++            .build()
++        val request = PeriodicWorkRequestBuilder<SelfEvalWorker>(24, TimeUnit.HOURS)
++            .setConstraints(constraints)
++            .build()
++        wm.enqueueUniquePeriodicWork(SELF_EVAL_WORK, ExistingPeriodicWorkPolicy.KEEP, request)
++    }
++
++    fun runPendingAutomationOnce(context: Context) {
++        val wm = WorkManager.getInstance(context.applicationContext)
++        val request = OneTimeWorkRequestBuilder<SelfEvalWorker>()
++            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
++            .build()
++        wm.enqueueUniqueWork(AUTOMATION_WORK, ExistingWorkPolicy.KEEP, request)
++    }
++}
+\ No newline at end of file
+diff --git a/app/src/test/java/com/irfan/sokha/IntentBuilderTest.kt b/app/src/test/java/com/irfan/sokha/IntentBuilderTest.kt
+new file mode 100644
+index 0000000..0b5dafd
+--- /dev/null
++++ b/app/src/test/java/com/irfan/sokha/IntentBuilderTest.kt
+@@ -0,0 +1,23 @@
++package com.irfan.sokha
++
++import com.irfan.sokha.assistant.IntentBuilder
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class IntentBuilderTest {
++    @Test
++    fun buildsMailDraftIntent() {
++        val spec = IntentBuilder.mailDraftSpec("a@b.com", "hi", "body")
++        assertEquals(android.content.Intent.ACTION_SENDTO, spec.action)
++        assertTrue(spec.data.startsWith("mailto:a@b.com"))
++        assertEquals("hi", spec.extras[android.content.Intent.EXTRA_SUBJECT])
++    }
++
++    @Test
++    fun buildsCalendarInsertIntent() {
++        val spec = IntentBuilder.calendarInsertSpec("title", 1000L, 2000L, "note")
