@@ -19,6 +19,20 @@ sealed interface OfflineCommand {
     data class SetAlarm(val hour: Int, val minute: Int) : OfflineCommand
     data class SetTimer(val seconds: Int) : OfflineCommand
     data object Stop : OfflineCommand
+    data class ExpenseAdd(val amount: Int, val category: String, val note: String = "") : OfflineCommand
+    data object ExpenseToday : OfflineCommand
+    data object ExpenseMonth : OfflineCommand
+    data object ExpenseDeleteLast : OfflineCommand
+    data class NoteAdd(val text: String, val tag: String = "") : OfflineCommand
+    data object NoteList : OfflineCommand
+    data class NoteSearch(val query: String) : OfflineCommand
+    data object NoteDeleteLast : OfflineCommand
+    data object BatteryStatus : OfflineCommand
+    data object CleanupScan : OfflineCommand
+    data object CleanupRun : OfflineCommand
+    data object BriefingOn : OfflineCommand
+    data object BriefingOff : OfflineCommand
+    data class BriefingTime(val hour: Int, val minute: Int) : OfflineCommand
     data object Unknown : OfflineCommand
 }
 
@@ -145,6 +159,64 @@ object OfflineCommandParser {
         // 14. open app
         val open = parseOpenApp(s)
         if (open != null) return open
+
+        // 15. expense
+        if (hasAny(s, "খরচ", "expense")) {
+            if (hasAny(s, "মুছ", "delete")) return OfflineCommand.ExpenseDeleteLast
+            if (hasAny(s, "আজ")) return OfflineCommand.ExpenseToday
+            if (hasAny(s, "মাস", "month")) return OfflineCommand.ExpenseMonth
+            if (hasAny(s, "দেখাও", "show", "তালিকা", "list")) {
+                if (hasAny(s, "আজ")) return OfflineCommand.ExpenseToday
+                return OfflineCommand.ExpenseMonth
+            }
+            val amountMatch = Regex("(\\d+)").find(s)
+            if (amountMatch != null) {
+                val amount = amountMatch.groupValues[1].toIntOrNull() ?: 0
+                val category = com.irfan.sokha.expense.ExpensePolicy.parseCategory(s)
+                var note = s.replace(Regex("\\d+"), "").trim()
+                for (c in com.irfan.sokha.expense.ExpensePolicy.CATEGORIES) note = note.replace(c, "", ignoreCase = true)
+                note = note.replace(Regex("(টাকা|খরচ|যোগ\\s*করো|যোগ\\s*কর|add|expense)", RegexOption.IGNORE_CASE), "").trim()
+                return OfflineCommand.ExpenseAdd(amount, category, note)
+            }
+        }
+
+        // 16. notes
+        if (hasAny(s, "নোট", "note")) {
+            if (hasAny(s, "খোঁজ", "search", "find")) {
+                val q = s.substringAfter("খোঁজ").substringAfter("search").substringAfter("find").trim()
+                return OfflineCommand.NoteSearch(q.ifBlank { s })
+            }
+            if (hasAny(s, "মুছ", "delete")) return OfflineCommand.NoteDeleteLast
+            if (hasAny(s, "দেখাও", "show", "তালিকা", "list")) return OfflineCommand.NoteList
+            var text = s
+            for (lead in listOf("নোট লেখো", "নোট লিখো", "নোট লেখ", "note add", "add note", "note")) {
+                val i = text.indexOf(lead)
+                if (i >= 0) { text = text.substring(i + lead.length).trim(); break }
+            }
+            if (text.isNotBlank() && text != s) return OfflineCommand.NoteAdd(text)
+            if (s.startsWith("note ")) return OfflineCommand.NoteAdd(s.removePrefix("note ").trim())
+        }
+
+        // 17. battery
+        if (hasAny(s, "ব্যাটারি", "battery")) return OfflineCommand.BatteryStatus
+
+        // 18. cleanup
+        if (hasAny(s, "ক্লিন", "cleanup", "clean", "পরিষ্কার")) {
+            if (hasAny(s, "চালাও", "করো", "কর", "delete", "মুছ", "now")) return OfflineCommand.CleanupRun
+            return OfflineCommand.CleanupScan
+        }
+
+        // 19. briefing
+        if (hasAny(s, "ব্রিফিং", "briefing")) {
+            if (hasAny(s, "বন্ধ", "off", "disable")) return OfflineCommand.BriefingOff
+            val m = Regex("(\\d+)").find(s)
+            if (m != null && hasAny(s, "সময়", "time", "টা")) {
+                val h = (m.groupValues[1].toIntOrNull() ?: 0)
+                val hour = if (h in 1..7 && hasAny(s, "বিকাল", "সন্ধ্যা", "রাত", "pm")) h + 12 else h
+                return OfflineCommand.BriefingTime(hour.coerceIn(0, 23), 0)
+            }
+            return OfflineCommand.BriefingOn
+        }
 
         return OfflineCommand.Unknown
     }

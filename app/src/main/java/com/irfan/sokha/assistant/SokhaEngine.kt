@@ -32,6 +32,11 @@ import com.irfan.sokha.memory.MemoryPolicy
 import com.irfan.sokha.chat.ChatHistoryStore
 import com.irfan.sokha.memory.MemoryStore
 import com.irfan.sokha.memory.LessonsStore
+import com.irfan.sokha.expense.ExpenseStore
+import com.irfan.sokha.notes.NotesStore
+import com.irfan.sokha.battery.BatteryCare
+import com.irfan.sokha.storage.StorageCleaner
+import com.irfan.sokha.briefing.MorningBriefing
 import com.irfan.sokha.macro.MacroStore
 import com.irfan.sokha.skill.SkillStore
 import com.irfan.sokha.task.TaskJournal
@@ -138,6 +143,8 @@ class SokhaEngine private constructor(private val app: Application) {
     val waAutomation by lazy { WhatsAppAutomation(app) }
     val autoSendStore by lazy { AutoSendStore(app) }
     val lessonsStore by lazy { LessonsStore(app) }
+    val expenseStore by lazy { ExpenseStore(app) }
+    val notesStore by lazy { NotesStore(app) }
     val appController by lazy { AppController(app) }
     val appTriggerStore by lazy { AppTriggerStore(app) }
     val appPermissionStore by lazy { AppPermissionStore(app) }
@@ -1727,6 +1734,53 @@ class SokhaEngine private constructor(private val app: Application) {
                 addMessage(Role.SOKHA, tr("ঠিক আছে, বন্ধ করছি।", "Okay, stopping."))
                 stopSession(null)
                 return
+            }
+            is OfflineCommand.ExpenseAdd -> {
+                val e = expenseStore.add(cmd.amount, cmd.category, cmd.note)
+                if (e == null) tr("খরচ যোগ করা যায়নি।", "Could not add expense.")
+                else tr("${'$'}{cmd.amount} টাকা ${'$'}{cmd.category} খরচ যোগ হয়েছে।", "Added ${'$'}{cmd.amount} for ${'$'}{cmd.category}.")
+            }
+            OfflineCommand.ExpenseToday -> tr("আজকের খরচ: ${'$'}{expenseStore.todayTotal()} টাকা।", "Today's expense: ${'$'}{expenseStore.todayTotal()}.")
+            OfflineCommand.ExpenseMonth -> tr("এই মাসের খরচ: ${'$'}{expenseStore.monthTotal()} টাকা।", "This month's expense: ${'$'}{expenseStore.monthTotal()}.")
+            OfflineCommand.ExpenseDeleteLast -> if (expenseStore.deleteLast()) tr("শেষ খরচটা মুছে ফেলা হয়েছে।", "Last expense deleted.") else tr("মুছার মতো কোনো খরচ নেই।", "No expense to delete.")
+            is OfflineCommand.NoteAdd -> {
+                val note = notesStore.add(cmd.text, cmd.tag)
+                if (note == null) tr("নোট যোগ করা যায়নি।", "Could not add note.") else tr("নোট সেভ হয়েছে।", "Note saved.")
+            }
+            OfflineCommand.NoteList -> {
+                val list = notesStore.list()
+                if (list.isEmpty()) tr("কোনো নোট নেই।", "No notes.") else list.takeLast(10).joinToString("\n") { "• ${'$'}{it.text}" }
+            }
+            is OfflineCommand.NoteSearch -> {
+                val list = notesStore.search(cmd.query)
+                if (list.isEmpty()) tr("কোনো নোট পাওয়া যায়নি।", "No notes found.") else list.joinToString("\n") { "• ${'$'}{it.text}" }
+            }
+            OfflineCommand.NoteDeleteLast -> if (notesStore.deleteLast()) tr("শেষ নোটটা মুছে ফেলা হয়েছে।", "Last note deleted.") else tr("মুছার মতো কোনো নোট নেই।", "No note to delete.")
+            OfflineCommand.BatteryStatus -> BatteryCare(app).statusLine()
+            OfflineCommand.CleanupScan -> {
+                val c = StorageCleaner(app)
+                val items = c.scan()
+                tr("পরিষ্কার করলে প্রায় ${'$'}{com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(com.irfan.sokha.storage.StorageCleanerPolicy.totalBytes(items))} ফাঁকা হবে। নিশ্চিত করতে ‘ক্লিন করো’ বলুন।", "Cleaning would free about ${'$'}{com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(com.irfan.sokha.storage.StorageCleanerPolicy.totalBytes(items))}. Say ‘clean now’ to confirm.")
+            }
+            OfflineCommand.CleanupRun -> {
+                val freed = StorageCleaner(app).clean()
+                tr("পরিষ্কার হয়েছে, ${'$'}{com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(freed)} ফাঁকা হয়েছে।", "Cleaned, freed ${'$'}{com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(freed)}.")
+            }
+            OfflineCommand.BriefingOn -> {
+                prefs.briefingEnabled = true
+                com.irfan.sokha.briefing.MorningBriefing.schedule(app)
+                tr("সকালের ব্রিফিং চালু হয়েছে।", "Morning briefing enabled.")
+            }
+            OfflineCommand.BriefingOff -> {
+                prefs.briefingEnabled = false
+                com.irfan.sokha.briefing.MorningBriefing.cancel(app)
+                tr("সকালের ব্রিফিং বন্ধ হয়েছে।", "Morning briefing disabled.")
+            }
+            is OfflineCommand.BriefingTime -> {
+                prefs.briefingHour = cmd.hour
+                prefs.briefingMinute = cmd.minute
+                com.irfan.sokha.briefing.MorningBriefing.schedule(app)
+                tr("ব্রিফিং সময় সেট হয়েছে।", "Briefing time set.")
             }
             OfflineCommand.Unknown -> offlineNoBrain()
         }
