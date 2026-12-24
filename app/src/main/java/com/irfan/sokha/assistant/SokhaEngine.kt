@@ -24,6 +24,10 @@ import com.irfan.sokha.instructions.InstructionStore
 import com.irfan.sokha.account.AccountStore
 import com.irfan.sokha.account.GoogleAuthManagerStub
 import com.irfan.sokha.backup.BackupManager
+import com.irfan.sokha.apps.wa.WhatsAppAutomation
+import com.irfan.sokha.apps.wa.WhatsAppPolicy
+import com.irfan.sokha.apps.wa.AutoSendStore
+import com.irfan.sokha.apps.wa.WaCommand
 import com.irfan.sokha.memory.MemoryPolicy
 import com.irfan.sokha.chat.ChatHistoryStore
 import com.irfan.sokha.memory.MemoryStore
@@ -130,6 +134,9 @@ class SokhaEngine private constructor(private val app: Application) {
     val accountStore by lazy { AccountStore(app) }
     val backupManager by lazy { BackupManager(app) }
     val googleAuthManager by lazy { GoogleAuthManagerStub() }
+    val waAutomation by lazy { WhatsAppAutomation(app) }
+    val autoSendStore by lazy { AutoSendStore(app) }
+    val appController by lazy { AppController(app) }
     val appTriggerStore by lazy { AppTriggerStore(app) }
     val appPermissionStore by lazy { AppPermissionStore(app) }
     val macroStore by lazy { MacroStore(app) }
@@ -148,6 +155,7 @@ class SokhaEngine private constructor(private val app: Application) {
     private var pendingCalendarEvent: IntentBuilder.CalendarEvent? = null
     private var pendingMemoryAction: Boolean = false
     private var pendingWipeAll: Boolean = false
+    private var pendingWaSend: Pair<String, String>? = null
      private var pendingVideoInstruction: String? = null
     private var pendingVideoPlan: VideoEditPlan? = null
     val chatHistoryStore = ChatHistoryStore(app)
@@ -455,6 +463,7 @@ class SokhaEngine private constructor(private val app: Application) {
             when {
                 ConfirmParser.isNo(text) -> {
                     pendingWipeAll = false
+                    pendingWaSend = null
                     pendingActions = emptyList()
                     _state.update { it.copy(pendingConfirm = null) }
                     addMessage(Role.USER, text)
@@ -478,6 +487,17 @@ class SokhaEngine private constructor(private val app: Application) {
                             try { instructionStore.clearAll() } catch (e: Exception) { }
                             auditLog.append("wipe_all", "ok")
                             speakThenListen(tr("সব স্থায়ী মেমরি ও নির্দেশনা মুছে ফেলা হয়েছে। চ্যাট ইতিহাস অপরিবর্তিত।", "All permanent memory and instructions wiped. Chat history unchanged."))
+                        }
+                        return
+                    }
+                    val waSend = pendingWaSend
+                    pendingWaSend = null
+                    if (waSend != null) {
+                        scope.launch {
+                            _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                            val status = waAutomation.sendMessage(waSend.first, waSend.second)
+                            auditLog.append("wa_send", "${waSend.first}: ${waSend.second}")
+                            speakThenListen(status)
                         }
                         return
                     }
@@ -698,6 +718,17 @@ class SokhaEngine private constructor(private val app: Application) {
         listenRetryJob?.cancel()
         speech.cancel()
         val gen = generation
+        val waSend2 = pendingWaSend
+        pendingWaSend = null
+        if (waSend2 != null) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val status = waAutomation.sendMessage(waSend2.first, waSend2.second)
+                auditLog.append("wa_send", "${waSend2.first}: ${waSend2.second}")
+                speakThenListen(status)
+            }
+            return
+        }
         scope.launch { executeConfirmed(acts, gen) }
     }
 
@@ -895,6 +926,111 @@ class SokhaEngine private constructor(private val app: Application) {
             }
             return true
         }
+
+        val isWa = n.contains("whatsapp") || n.contains("whats app") || n.contains("হোয়াটস") || n.contains("হোয়াটস্যাপ")
+
+        // Stage 13: read WhatsApp messages.
+        if (isWa && (n.contains("পড়") || n.contains("পড়ো") || n.contains("read"))) {
+            val cmd = WhatsAppPolicy.parseCommand(text)
+            val target = (cmd as? WaCommand.Read)?.target
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val blocked = waAutomation.refusalIfBlocked()
+                if (blocked != null) { speakThenListen(blocked); return@launch }
+                if (!target.isNullOrBlank()) waAutomation.openChat(target)
+                val msgs = waAutomation.readMessages(15)
+                val formatted = WhatsAppPolicy.formatMessageList(msgs, 15)
+                auditLog.append("wa_read", target ?: "")
+                if (formatted.isBlank()) speakThenListen(tr("কোনো মেসেজ পাওয়া যায়নি।", "No messages found."))
+                else speakThenListen(tr("শেষ মেসেজ:\n$formatted", "Last messages:\n$formatted"))
+            }
+            return true
+        }
+
+        // Stage 13: reply to last message.
+        if (n.contains("উত্তর দাও") || n.contains("reply")) {
+            val cmd = WhatsAppPolicy.parseCommand(text)
+            val target = (cmd as? WaCommand.Reply)?.target
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val blocked = waAutomation.refusalIfBlocked()
+                if (blocked != null) { speakThenListen(blocked); return@launch }
+                if (!target.isNullOrBlank()) waAutomation.openChat(target)
+                val last = waAutomation.lastMessageText(1)
+                if (last.isBlank()) { speakThenListen(tr("শেষ মেসেজ পাওয়া যায়নি।", "No last message.")); return@launch }
+                if (WhatsAppPolicy.containsOtp(last)) { speakThenListen(tr("কোড/OTP মেসেজে উত্তর দেওয়া যাবে না।", "Cannot reply to code/OTP.")); return@launch }
+                val key = KeyRotation.pick(prefs.keys, prefs.currentKeyId, System.currentTimeMillis())
+                if (key == null) {
+                    speakThenListen(tr("শেষ মেসেজ: $last. উত্তর কী দেব, বলুন।", "Last message: $last. What should I reply?"))
+                } else {
+                    runGemini("", gen, followUp = "Draft a short, polite reply to this message: $last. Reply with only the reply text.")
+                }
+            }
+            return true
+        }
+
+        // Stage 13: send image.
+        if (isWa && (n.contains("ছবি") || n.contains("image") || n.contains("photo") || n.contains("picture"))) {
+            val cmd = WhatsAppPolicy.parseCommand(text)
+            val target = (cmd as? WaCommand.SendImage)?.target
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val blocked = waAutomation.refusalIfBlocked()
+                if (blocked != null) { speakThenListen(blocked); return@launch }
+                val t = target.orEmpty()
+                if (t.isNotBlank() && WhatsAppPolicy.isSensitiveChat(t)) { speakThenListen(tr("এই চ্যাটে ছবি পাঠানো যাবে না।", "Cannot send image to this chat.")); return@launch }
+                val status = if (t.isNotBlank()) waAutomation.sendImage(t) else tr("কাকে পাঠাব, বলুন।", "Say who to send to.")
+                auditLog.append("wa_send_image", t)
+                speakThenListen(status)
+            }
+            return true
+        }
+
+        // Stage 13: send message with confirm.
+        if (isWa && (n.contains("লিখো") || n.contains("লিখে") || n.contains("মেসেজ") || n.contains("message")) && !n.contains("পড়") && !n.contains("read")) {
+            val cmd = WhatsAppPolicy.parseCommand(text)
+            val send = cmd as? WaCommand.Send
+            if (send != null && send.target.isNotBlank() && !send.message.isNullOrBlank()) {
+                val target = send.target
+                val message = send.message!!
+                scope.launch {
+                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                    val blocked = waAutomation.refusalIfBlocked()
+                    if (blocked != null) { speakThenListen(blocked); return@launch }
+                    if (WhatsAppPolicy.isSensitiveChat(target)) { speakThenListen(tr("এই চ্যাটে মেসেজ পাঠানো যাবে না।", "Cannot send to this chat.")); return@launch }
+                    if (!WhatsAppPolicy.canSendToChat(target, message)) { speakThenListen(tr("টাকা/পেমেন্ট বা কোড পাঠানো যাবে না।", "Cannot send money/payment or code.")); return@launch }
+                    val auto = autoSendStore.isAutoSend(target)
+                    val trusted = auto
+                    if (WhatsAppPolicy.shouldConfirm(auto, trusted)) {
+                        pendingWaSend = Pair(target, message)
+                        val prompt = WhatsAppPolicy.confirmCardText(target, message)
+                        _state.update { it.copy(pendingConfirm = PendingConfirm(prompt)) }
+                        speakThenListen(prompt)
+                    } else {
+                        val status = waAutomation.sendMessage(target, message)
+                        auditLog.append("wa_send", "$target: $message")
+                        speakThenListen(status)
+                    }
+                }
+                return true
+            }
+        }
+
+        // Stage 13: general app control.
+        if (n.contains("অ্যাপে") && (n.contains("করো") || n.contains("কর"))) {
+            val cmd = WhatsAppPolicy.parseCommand(text)
+            val ac = cmd as? WaCommand.AppControl
+            if (ac != null) {
+                scope.launch {
+                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                    val status = appController.doInApp(ac.app, ac.task)
+                    auditLog.append("app_control", "${ac.app}: ${ac.task}")
+                    speakThenListen(status)
+                }
+                return true
+            }
+        }
+
         // Team mode.
         if (n.contains("টিম") || n.lowercase().contains("team") || n.contains("এজেন্ট") && n.contains("করো")) {
             scope.launch {
