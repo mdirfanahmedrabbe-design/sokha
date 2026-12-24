@@ -21,12 +21,8 @@ jobs:
       - name: Apply patch
         run: |
           git apply .stage10/patch && echo "Patch applied OK"
-          echo "=== Checking imports ==="
-          grep -n "UnknownTaskPipeline\|GeminiUnknownTaskGateway" app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt | head
-          echo "=== Checking method ==="
-          grep -n "runUnknownTask" app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt | head
       - name: Compile
-        run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
+        run: ./gradlew :app:compileDebugKotlin --offline --no-daemon 2>&1 | tail -50
       - name: Test
         run: ./gradlew :app:testDebugUnitTest --offline --no-daemon
       - name: Commit and push
