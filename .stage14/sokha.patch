@@ -1,0 +1,146 @@
+diff --git a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+index 0249590..7ae08d5 100644
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -31,6 +31,7 @@ import com.irfan.sokha.apps.wa.WaCommand
+ import com.irfan.sokha.memory.MemoryPolicy
+ import com.irfan.sokha.chat.ChatHistoryStore
+ import com.irfan.sokha.memory.MemoryStore
++import com.irfan.sokha.memory.LessonsStore
+ import com.irfan.sokha.macro.MacroStore
+ import com.irfan.sokha.skill.SkillStore
+ import com.irfan.sokha.task.TaskJournal
+@@ -136,6 +137,7 @@ class SokhaEngine private constructor(private val app: Application) {
+     val googleAuthManager by lazy { GoogleAuthManagerStub() }
+     val waAutomation by lazy { WhatsAppAutomation(app) }
+     val autoSendStore by lazy { AutoSendStore(app) }
++    val lessonsStore by lazy { LessonsStore(app) }
+     val appController by lazy { AppController(app) }
+     val appTriggerStore by lazy { AppTriggerStore(app) }
+     val appPermissionStore by lazy { AppPermissionStore(app) }
+@@ -1047,6 +1049,15 @@ class SokhaEngine private constructor(private val app: Application) {
+             }
+             return true
+         }
++        // Stage 14: autonomous multi-step task.
++        if (n.contains("স্বয়ংক্রিয় কাজ") || n.contains("autonomous task") || n.contains("task run") || n.contains("নিজে কাজ")) {
++            val goal = text.substringAfter("কাজ").trim().ifBlank { text }
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                runAutonomousTask(goal.ifBlank { text }, gen)
++            }
++            return true
++        }
+         return false
+     }
+ 
+@@ -1435,6 +1446,109 @@ class SokhaEngine private constructor(private val app: Application) {
+         return false
+     }
+ 
++
++    private suspend fun executeTaskStep(step: TaskStep, arg: String): Boolean {
++        return try {
++            when (TaskRunnerPolicy.actionName(step.action)) {
++                "openapp" -> appController.openApp(arg, null)
++                "taptext" -> appController.tapText(arg)
++                "typeinto" -> appController.typeInto(arg)
++                "scroll" -> appController.scroll(arg.ifBlank { "down" })
++                "back" -> appController.back()
++                "home" -> appController.home()
++                "waitfortext" -> appController.waitForText(arg)
++                "screenshot" -> appController.screenshot() != null
++                "waopenchat", "whatsappopenchat" -> {
++                    appController.openApp("whatsapp", "com.whatsapp")
++                    kotlinx.coroutines.delay(1000)
++                    if (arg.isNotBlank()) appController.tapText(arg) else true
++                }
++                "waread", "wareadmessages", "whatsappread" -> {
++                    if (arg.isNotBlank()) appController.tapText(arg)
++                    true
++                }
++                "wasend", "wasendmessage" -> {
++                    if (arg.isNotBlank()) appController.typeInto(arg)
++                    true
++                }
++                else -> false
++            }
++        } catch (e: Exception) {
++            false
++        }
++    }
++
++    private suspend fun runAutonomousTask(goal: String, gen: Long) {
++        if (gen != generation || !_state.value.sessionActive) return
++        _state.update { it.copy(phase = Phase.THINKING, partial = "", thinking = true) }
++        val system = "Return only JSON: {\"steps\":[{\"action\":\"openApp|tapText|typeInto|scroll|back|home|waitForText|screenshot|waOpenChat|waRead|waSend\",\"arg\":\"...\",\"text\":\"optional expected screen text\"}]}. Max 25 steps. Never include money, send, password, captcha, otp or payment steps; if such is needed return {\"ask\":\"Bengali question\"}."
++        val turns = listOf(GeminiClient.Turn("user", "লক্ষ্য: $goal\nএকটি JSON প্ল্যান দিন।"))
++        val res = callGemini(turns, null, gen, system)
++        val planText = when (res) {
++            is Outcome.Ok -> res.text
++            is Outcome.Error -> { speakThenListen(res.message); return }
++        }
++        // Handle explicit ask.
++        try {
++            val cleaned = planText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
++            val start = cleaned.indexOf('{'); val end = cleaned.lastIndexOf('}')
++            if (start >= 0 && end > start) {
++                val obj = org.json.JSONObject(cleaned.substring(start, end + 1))
++                val ask = obj.optString("ask", "")
++                if (ask.isNotBlank()) { speakThenListen(ask); return }
++            }
++        } catch (e: Exception) { }
++        var steps = TaskRunnerPolicy.parsePlan(planText)
++        if (steps.isEmpty()) {
++            speakThenListen(tr("প্ল্যান পাওয়া যায়নি।", "No plan found."))
++            return
++        }
++        steps = steps.take(TaskRunnerPolicy.MAX_STEPS)
++        val did = mutableListOf<String>()
++        val worked = mutableListOf<String>()
++        val failed = mutableListOf<String>()
++        val startMs = System.currentTimeMillis()
++        val maxMs = TaskRunnerPolicy.MAX_MINUTES * 60 * 1000L
++        var aborted = false
++        for (step in steps) {
++            if (gen != generation || !_state.value.sessionActive) return
++            if (System.currentTimeMillis() - startMs > maxMs) { failed.add(tr("সময় শেষ", "Time up")); break }
++            if (!TaskRunnerPolicy.validateStep(step)) { failed.add(tr("অবৈধ ধাপ: ${step.action}", "Invalid step: ${step.action}")); continue }
++            val guardText = (step.arg + " " + step.text)
++            if (TaskRunnerPolicy.shouldAbort(guardText)) {
++                aborted = true
++                failed.add(tr("মানুষের অনুমতি লাগে: ${step.action}", "Needs human approval: ${step.action}"))
++                break
++            }
++            var ok = false
++            var attempts = 0
++            while (attempts <= TaskRunnerPolicy.MAX_RETRIES && !ok) {
++                attempts++
++                ok = executeTaskStep(step, step.arg)
++                if (ok && step.text.isNotBlank()) {
++                    ok = appController.waitForText(step.text, 3000)
++                }
++                if (!ok && attempts <= TaskRunnerPolicy.MAX_RETRIES) {
++                    kotlinx.coroutines.delay(500)
++                }
++            }
++            val desc = "${step.action} ${step.arg}".trim()
++            did.add(desc)
++            if (ok) worked.add(desc) else failed.add(desc)
++            val snapText = try { UiAutomation.snapshot()?.nodes?.joinToString(" ") { it.text + " " + it.desc } ?: "" } catch (e: Exception) { "" }
++            if (TaskRunnerPolicy.shouldAbort(snapText)) {
++                aborted = true
++                failed.add(tr("স্ক্রিনে সংবেদনশীল তথ্য দেখা গেছে", "Sensitive info seen on screen"))
++                break
++            }
++        }
++        val lesson = TaskRunnerPolicy.lessonText(goal, if (failed.isEmpty()) "সফল" else "আংশিক")
++        try { lessonsStore.add(lesson) } catch (e: Exception) { }
++        val report = TaskRunnerPolicy.report(did, worked, failed, lesson)
++        addMessage(Role.SOKHA, report)
++        speakThenListen(if (aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখুন।", "Done. See report."))
++    }
++
+     private suspend fun runRemember(remembered: String, gen: Long) {
+         if (gen != generation || !_state.value.sessionActive) return
+         _state.update { it.copy(phase = Phase.THINKING, partial = "") }
