@@ -10,8 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Reconstruct patch
         run: |
-          cat .stage9/patch.b64.* > /tmp/stage9.b64
-          base64 -d /tmp/stage9.b64 > /tmp/stage9.patch
+          cat .stage9/patch.part* > /tmp/stage9.patch
       - name: Apply patch
         run: |
           git config user.name "github-actions[bot]"
