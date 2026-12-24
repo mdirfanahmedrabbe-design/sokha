@@ -24,9 +24,9 @@ jobs:
         run: |
           python3 .stage10/apply.py && echo "Apply OK"
       - name: Compile
-        run: ./gradlew :app:compileDebugKotlin --offline --no-daemon 2>&1 | tail -40
+        run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
       - name: Test
-        run: ./gradlew :app:testDebugUnitTest --offline --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --offline --no-daemon 2>&1 | tail -40
       - name: Commit and push
         if: success()
         run: |
