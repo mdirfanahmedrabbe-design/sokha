@@ -1,0 +1,92 @@
+--- a/app/src/main/java/com/irfan/sokha/ui/SettingsScreen.kt
++++ b/app/src/main/java/com/irfan/sokha/ui/SettingsScreen.kt
+@@ -216,6 +216,53 @@
+ 
+         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+             Column(Modifier.padding(14.dp)) {
++                Text(tr(lang, "পপ-আপ ও টাচ গার্ড", "Popup and touch guard"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
++                Spacer(Modifier.height(6.dp))
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Column(Modifier.weight(1f)) {
++                        Text(tr(lang, "অবতার দেখাও", "Show avatar"), fontSize = 13.sp)
++                    }
++                    Switch(checked = prefs.popupAvatarEnabled, onCheckedChange = { prefs.popupAvatarEnabled = it })
++                }
++                Spacer(Modifier.height(6.dp))
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Column(Modifier.weight(1f)) {
++                        Text(tr(lang, "পপ-আপ ভয়েস", "Popup voice"), fontSize = 13.sp)
++                    }
++                    Switch(checked = prefs.popupVoiceEnabled, onCheckedChange = { prefs.popupVoiceEnabled = it })
++                }
++                Spacer(Modifier.height(6.dp))
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Column(Modifier.weight(1f)) {
++                        Text(tr(lang, "টাচ ব্লক", "Touch block"), fontSize = 13.sp)
++                    }
++                    Switch(checked = prefs.touchBlockEnabled, onCheckedChange = { prefs.touchBlockEnabled = it })
++                }
++                Spacer(Modifier.height(6.dp))
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Column(Modifier.weight(1f)) {
++                        Text(tr(lang, "প্রতি ধাপে বলো", "Speak every step"), fontSize = 13.sp)
++                    }
++                    Switch(checked = prefs.speakEveryStepEnabled, onCheckedChange = { prefs.speakEveryStepEnabled = it })
++                }
++                Spacer(Modifier.height(6.dp))
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Column(Modifier.weight(1f)) {
++                        Text(tr(lang, "ক্যামেরা", "Camera"), fontSize = 13.sp)
++                    }
++                    Switch(checked = prefs.cameraEnabled, onCheckedChange = { prefs.cameraEnabled = it })
++                }
++                Spacer(Modifier.height(8.dp))
++                Button(onClick = { prefs.popupX = 8; prefs.popupY = 140 }) {
++                    Text(tr(lang, "অবস্থান রিসেট", "Reset position"))
++                }
++                Spacer(Modifier.height(4.dp))
++                Text(tr(lang, "জরুরি বন্ধ: বড় লাল STOP বোতাম চাপুন বা ভলিউম-ডাউন চেপে ধরে রাখুন।", "Emergency stop: press the big red STOP button or long-press volume down."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
++            }
++        }
++
++        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
++            Column(Modifier.padding(14.dp)) {
+                 Text(tr(lang, "স্ক্রিন ক্যাপচারের অনুমতি", "Screen capture permission"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                 Spacer(Modifier.height(6.dp))
+                 Text(
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -1093,6 +1093,15 @@
+             }
+             return true
+         }
++        if (n.contains("ক্লিন করো") || n.contains("clean now") || n.contains("confirm clean")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val cleaner = com.irfan.sokha.storage.StorageCleaner(app)
++                val freed = cleaner.clean()
++                speakThenListen(tr("পরিষ্কার হয়েছে, ${com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(freed)} ফাঁকা হয়েছে।", "Cleaned, freed ${com.irfan.sokha.storage.StorageCleanerPolicy.formatBytes(freed)}."))
++            }
++            return true
++        }
+         if (n.contains("স্টোরেজ পরিষ্কার") || n.contains("storage clean") || n.contains("clean storage")) {
+             scope.launch {
+                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+@@ -1593,6 +1602,17 @@
+         val lesson = TaskRunnerPolicy.lessonText(goal, if (failed.isEmpty()) "সফল" else "আংশিক")
+         try { lessonsStore.add(lesson) } catch (e: Exception) { }
+         val report = TaskRunnerPolicy.report(did, worked, failed, lesson)
++        // Record task history.
++        try {
++            taskHistoryStore.add(com.irfan.sokha.task.TaskHistoryPolicy.Record(
++                id = java.util.UUID.randomUUID().toString().take(8),
++                goal = goal,
++                steps = did.toList(),
++                result = if (failed.isEmpty()) "সফল" else "আংশিক",
++                durationMs = System.currentTimeMillis() - startMs,
++                interrupted = aborted,
++            ))
++        } catch (e: Exception) { }
+         addMessage(Role.SOKHA, report)
+         speakThenListen(if (aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখুন।", "Done. See report."))
+     }
