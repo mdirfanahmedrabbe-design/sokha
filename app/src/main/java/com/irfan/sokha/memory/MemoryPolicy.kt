@@ -12,6 +12,15 @@ data class MemoryEntry(
     val pinned: Boolean = false,
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
+    val topic: String = "",
+    val project: String = "",
+    val tag: String = "", // personal / business
+    val source: String = "",
+    val confidence: Int = 100,
+    val version: Int = 1,
+    val archived: Boolean = false,
+    val history: List<String> = emptyList(),
+    val conflict: Boolean = false,
 )
 
 /** Short summary of one past session. At most [MemoryPolicy.MAX_SESSIONS] are kept. */
@@ -125,8 +134,9 @@ object MemoryPolicy {
     /** Pinned memories first, then the ones with keyword overlap, newest first on a tie. */
     fun rank(items: List<MemoryEntry>, query: String): List<MemoryEntry> {
         val qTokens = tokens(query)
-        val pinned = items.filter { it.pinned && it.text.isNotBlank() }.sortedByDescending { it.updatedAtMs }
-        val relevant = items.filter { !it.pinned && it.text.isNotBlank() }
+        val visible = items.filter { !it.archived }
+        val pinned = visible.filter { it.pinned && it.text.isNotBlank() }.sortedByDescending { it.updatedAtMs }
+        val relevant = visible.filter { !it.pinned && it.text.isNotBlank() }
             .map { it to relevance(it.text, qTokens) }
             .filter { it.second > 0 }
             .sortedWith(compareByDescending<Pair<MemoryEntry, Int>> { it.second }.thenByDescending { it.first.updatedAtMs })
@@ -191,6 +201,15 @@ object MemoryPolicy {
                     .put("pinned", m.pinned)
                     .put("createdAtMs", m.createdAtMs)
                     .put("updatedAtMs", m.updatedAtMs)
+                    .put("topic", m.topic)
+                    .put("project", m.project)
+                    .put("tag", m.tag)
+                    .put("source", m.source)
+                    .put("confidence", m.confidence)
+                    .put("version", m.version)
+                    .put("archived", m.archived)
+                    .put("history", org.json.JSONArray(m.history))
+                    .put("conflict", m.conflict)
             )
         }
         return arr.toString()
@@ -213,6 +232,15 @@ object MemoryPolicy {
                         pinned = o.optBoolean("pinned", false),
                         createdAtMs = o.optLong("createdAtMs", 0L),
                         updatedAtMs = o.optLong("updatedAtMs", 0L),
+                        topic = o.optString("topic", ""),
+                        project = o.optString("project", ""),
+                        tag = o.optString("tag", ""),
+                        source = o.optString("source", ""),
+                        confidence = o.optInt("confidence", 100),
+                        version = o.optInt("version", 1),
+                        archived = o.optBoolean("archived", false),
+                        history = run { val a = o.optJSONArray("history"); val l = mutableListOf<String>(); if (a != null) for (i in 0 until a.length()) l.add(a.optString(i)); l },
+                        conflict = o.optBoolean("conflict", false),
                     )
                 )
             }
@@ -243,5 +271,11 @@ object MemoryPolicy {
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    fun isSensitive(text: String): Boolean {
+        val s = text.lowercase()
+        val keys = listOf("otp", "পাসওয়ার্ড", "password", "পিন", "pin", "secret", "token", "cvv", "কার্ড")
+        return keys.any { s.contains(it) }
     }
 }

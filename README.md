@@ -25,3 +25,10 @@ MIT License
 - ক্ষমতা: ট্রিম, মাঝখান কেটে জোড়া, একাধিক ক্লিপ জোড়া, মিউট/অডিও বদল, ব্যাকগ্রাউন্ড মিউজিক, স্পিড, রোটেট/ক্রপ (9:16/1:1/16:9), সাবটাইটেল, TTS ভয়েসওভার, অডিও বের, WhatsApp-এর জন্য কম্প্রেস, ফেড। Android-এর নিজস্ব MediaExtractor/MediaCodec/MediaMuxer, minSdk 26, কোনো পেইড API নেই।
 - প্রাকৃতিক বাংলা এডিট বাক্য গ্রহণ করে, বিল্ট-ইন এডিটরে রুট করে, ফলাফল চ্যাট কার্ড হিসেবে আসে।
 - এডিট প্ল্যানার ও নতুন পার্সারের ইউনিট টেস্ট যোগ করা হয়েছে।
+
+## Stage 7: Universal AI Agent features
+
+- Skill library, task journal, audit log, decisions, automation, custom tools, dashboard commands.
+- Memory upgrades: topic/project/tag/source/confidence/version/history/archive/export/restore/dedupe/sensitive guard.
+- Honest limits for impossible-on-phone tasks.
+- Self-evaluation worker via WorkManager.

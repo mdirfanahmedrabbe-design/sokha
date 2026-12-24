@@ -70,17 +70,19 @@ class MemoryStore(context: Context) {
     }
 
     @Synchronized
-    fun add(rawText: String, category: String? = null, pinned: Boolean = false, nowMs: Long = System.currentTimeMillis()): MemoryEntry? {
+    fun add(rawText: String, category: String? = null, pinned: Boolean = false, nowMs: Long = System.currentTimeMillis(), topic: String = "", project: String = "", tag: String = "", source: String = "", confidence: Int = 100): MemoryEntry? {
         val text = MemoryPolicy.capMemoryText(rawText)
         if (text.isEmpty()) return null
+        if (MemoryPolicy.isSensitive(text)) return null
         ensureLoaded()
         val existing = itemsCache.firstOrNull { it.text.equals(text, ignoreCase = true) }
         if (existing != null) {
-            val updated = existing.copy(updatedAtMs = nowMs, pinned = existing.pinned || pinned)
+            val updated = existing.copy(updatedAtMs = nowMs, pinned = existing.pinned || pinned, topic = if (topic.isBlank()) existing.topic else topic, project = if (project.isBlank()) existing.project else project, tag = if (tag.isBlank()) existing.tag else tag, source = if (source.isBlank()) existing.source else source, confidence = if (confidence == 100) existing.confidence else confidence)
             itemsCache = itemsCache.map { if (it.id == existing.id) updated else it }.toMutableList()
             persistItems()
             return updated
         }
+        val conflict = itemsCache.any { it.topic == topic && it.project == project && it.topic.isNotBlank() && !it.text.equals(text, ignoreCase = true) }
         var id = "m" + nowMs.toString(36) + (itemsCache.size % 1000)
         if (itemsCache.any { it.id == id }) id += "x"
         val entry = MemoryEntry(
@@ -90,6 +92,12 @@ class MemoryStore(context: Context) {
             pinned = pinned,
             createdAtMs = nowMs,
             updatedAtMs = nowMs,
+            topic = topic,
+            project = project,
+            tag = tag,
+            source = source,
+            confidence = confidence,
+            conflict = conflict,
         )
         itemsCache.add(entry)
         persistItems()
@@ -100,10 +108,12 @@ class MemoryStore(context: Context) {
     fun update(id: String, rawText: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val text = MemoryPolicy.capMemoryText(rawText)
         if (text.isEmpty()) return false
+        if (MemoryPolicy.isSensitive(text)) return false
         ensureLoaded()
         val idx = itemsCache.indexOfFirst { it.id == id }
         if (idx < 0) return false
-        itemsCache[idx] = itemsCache[idx].copy(text = text, category = MemoryPolicy.guessCategory(text), updatedAtMs = nowMs)
+        val old = itemsCache[idx]
+        itemsCache[idx] = old.copy(text = text, category = MemoryPolicy.guessCategory(text), updatedAtMs = nowMs, version = old.version + 1, history = (old.history + old.text).takeLast(20))
         persistItems()
         return true
     }
@@ -144,6 +154,74 @@ class MemoryStore(context: Context) {
         val removed = sessionsCache.removeAll { it.id == id }
         if (removed) persistSessions()
         return removed
+    }
+
+    @Synchronized
+    fun search(query: String): List<MemoryEntry> = MemoryPolicy.rank(items(), query)
+
+    @Synchronized
+    fun correct(id: String, rawText: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val text = MemoryPolicy.capMemoryText(rawText)
+        if (text.isEmpty()) return false
+        if (MemoryPolicy.isSensitive(text)) return false
+        ensureLoaded()
+        val idx = itemsCache.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        val old = itemsCache[idx]
+        val history = (old.history + old.text).takeLast(20)
+        itemsCache[idx] = old.copy(text = text, category = MemoryPolicy.guessCategory(text), updatedAtMs = nowMs, version = old.version + 1, history = history)
+        persistItems()
+        return true
+    }
+
+    @Synchronized
+    fun archive(id: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        ensureLoaded()
+        val idx = itemsCache.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        itemsCache[idx] = itemsCache[idx].copy(archived = true, updatedAtMs = nowMs)
+        persistItems()
+        return true
+    }
+
+    @Synchronized
+    fun dedupe(): Int {
+        ensureLoaded()
+        val seen = mutableSetOf<String>()
+        val kept = mutableListOf<MemoryEntry>()
+        var removed = 0
+        for (m in itemsCache.sortedByDescending { it.updatedAtMs }) {
+            val key = m.text.trim().lowercase()
+            if (key in seen) { removed++; continue }
+            seen.add(key)
+            kept.add(m)
+        }
+        itemsCache = kept.toMutableList()
+        persistItems()
+        return removed
+    }
+
+    @Synchronized
+    fun exportBackup(): String {
+        ensureLoaded()
+        val obj = org.json.JSONObject()
+        obj.put("memories", MemoryPolicy.memoriesToJson(itemsCache))
+        obj.put("sessions", MemoryPolicy.sessionsToJson(sessionsCache))
+        return obj.toString()
+    }
+
+    @Synchronized
+    fun restoreBackup(raw: String): Boolean {
+        return try {
+            val obj = org.json.JSONObject(raw)
+            val mems = MemoryPolicy.memoriesFromJson(obj.optString("memories", "[]"))
+            val sess = MemoryPolicy.sessionsFromJson(obj.optString("sessions", "[]"))
+            itemsCache = mems.toMutableList()
+            sessionsCache = sess.toMutableList()
+            persistItems()
+            persistSessions()
+            true
+        } catch (e: Exception) { false }
     }
 
     @Synchronized
