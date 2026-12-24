@@ -83,7 +83,7 @@
 +                val begin = System.currentTimeMillis() + 60 * 60 * 1000
 +                val event = IntentBuilder.CalendarEvent(title, begin, begin + 60 * 60 * 1000, note)
 +                pendingCalendarEvent = event
-+                val prompt = tr("শিরোনাম: ${event.title}, সময়: ১ ঘণ্টা পর, নোট: ${event.description.ifBlank { "(খালি)" }}. নিশ্চিত হলে ‘হ্যাঁ’ বলুন।", "To: ${event.title}, Time: in 1 hour, Note: ${event.description.ifBlank { "(empty)" }}. Say yes to confirm.")
++                val prompt = tr("শিরোনাম: ${event.title}, সময়: ১ ঘণ্টা পর, নোট: ${event.description.ifBlank { "(খালি)" }}. নিশ্চিত হলে ‘হ্যাঁ’ বলুন।", "Title: ${event.title}, Time: in 1 hour, Note: ${event.description.ifBlank { "(empty)" }}. Say yes to confirm.")
 +                _state.update { it.copy(pendingConfirm = com.irfan.sokha.assistant.PendingConfirm(prompt)) }
 +                speakThenListen(prompt)
 +            }
