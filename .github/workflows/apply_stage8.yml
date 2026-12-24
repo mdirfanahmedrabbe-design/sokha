@@ -14,6 +14,7 @@ jobs:
           echo "Patch size: $(wc -c < stage8_combined.patch)"
       - name: Apply patch
         run: |
+          rm -f app/src/main/java/com/irfan/sokha/agent/Agent.kt
           git apply --whitespace=fix stage8_combined.patch
       - name: Commit and push
         run: |
