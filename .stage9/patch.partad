@@ -1,100 +1,100 @@
-             return true
-@@ -924,7 +1131,7 @@ class SokhaEngine private constructor(private val app: Application) {
-                 if (tools.isEmpty()) { speakThenListen(tr("কোনো টুল নেই।", "No tools.")); return@launch }
-                 val t = tools.first()
-                 val vault = VaultStore(app)
--                val keyVal = vault.loadProfile().extra[t.headerKey] ?: vault.logins().firstOrNull { it.site.equals(t.headerKey, true) }?.password
-+                val keyVal = vault.toolKey(t.name) ?: vault.loadProfile().extra[t.headerKey] ?: vault.logins().firstOrNull { it.site.equals(t.headerKey, true) }?.password
-                 val status = com.irfan.sokha.tools.CustomToolCaller.health(t, keyVal)
-                 customToolStore.updateStatus(t.name, status)
-                 auditLog.append("tool_health", "${t.name}: $status")
-@@ -932,13 +1139,41 @@ class SokhaEngine private constructor(private val app: Application) {
+-                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+-                speakThenListen(tr("কোন মেমরি? id এবং নতুন লেখা বলুন।", "Which memory? Give id and new text."))
++            val follow = MemoryPolicy.parseMemoryFollowUp(text)
++            val f = follow as? MemoryPolicy.MemoryFollowUp.Correct
++            if (f != null && f.id.isNotBlank() && f.text.isNotBlank()) {
++                scope.launch {
++                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                    val ok = memoryStore.correct(f.id, f.text)
++                    auditLog.append("memory_correct", f.id)
++                    speakThenListen(if (ok) tr("সংশোধন করা হয়েছে।", "Corrected.") else tr("পাওয়া যায়নি।", "Not found."))
++                }
++            } else {
++                pendingMemoryAction = true
++                scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("কোন মেমরি? id এবং নতুন লেখা বলুন।", "Which memory? Give id and new text.")) }
++            }
++            return true
++        }
++        if (n.contains("মেমরি ভুলে") || n.contains("forget memory") || n.contains("delete memory")) {
++            val follow = MemoryPolicy.parseMemoryFollowUp(text)
++            val f = follow as? MemoryPolicy.MemoryFollowUp.Forget
++            if (f != null && f.id.isNotBlank()) {
++                scope.launch {
++                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                    val ok = memoryStore.delete(f.id)
++                    auditLog.append("memory_forget", f.id)
++                    speakThenListen(if (ok) tr("ভুলে গেছি।", "Forgotten.") else tr("পাওয়া যায়নি।", "Not found."))
++                }
++            } else {
++                pendingMemoryAction = true
++                scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("কোন মেমরি ভুলে যাব? id বলুন।", "Which memory to forget? Give id.")) }
              }
              return true
          }
-+        if (n.contains("টুল কী সেট") || n.contains("tool key set") || n.contains("set tool key")) {
-+            scope.launch {
-+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
-+                val parts = text.trim().split(Regex("\\s+"))
-+                val name = parts.getOrElse(1) { "" }
-+                val key = parts.getOrElse(2) { "" }
-+                if (name.isBlank() || key.isBlank()) {
-+                    speakThenListen(tr("ব্যবহার: টুল কী সেট <নাম> <কী>", "Usage: tool key set <name> <key>"))
-+                    return@launch
+         if (n.contains("মেমরি আর্কাইভ") || n.contains("archive memory")) {
+-            scope.launch {
+-                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+-                speakThenListen(tr("কোন মেমরি আর্কাইভ করব? id বলুন।", "Which memory to archive? Give id."))
++            val follow = MemoryPolicy.parseMemoryFollowUp(text)
++            val f = follow as? MemoryPolicy.MemoryFollowUp.Archive
++            if (f != null && f.id.isNotBlank()) {
++                scope.launch {
++                    _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                    val ok = memoryStore.archive(f.id)
++                    auditLog.append("memory_archive", f.id)
++                    speakThenListen(if (ok) tr("আর্কাইভ করা হয়েছে।", "Archived.") else tr("পাওয়া যায়নি।", "Not found."))
 +                }
-+                VaultStore(app).saveToolKey(name, key)
-+                auditLog.append("tool_key_set", name)
-+                speakThenListen(tr("কী সংরক্ষণ করা হয়েছে: $name (মাস্কড)", "Key saved: $name (masked)"))
++            } else {
++                pendingMemoryAction = true
++                scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("কোন মেমরি আর্কাইভ করব? id বলুন।", "Which memory to archive? Give id.")) }
 +            }
 +            return true
 +        }
-+        if (n.contains("টুল কী মুছো") || n.contains("tool key delete") || n.contains("delete tool key")) {
-+            scope.launch {
-+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
-+                val name = text.substringAfter("মুছো").trim().ifBlank { text.substringAfter("delete").trim() }
-+                VaultStore(app).deleteToolKey(name)
-+                auditLog.append("tool_key_deleted", name)
-+                speakThenListen(tr("কী মুছে ফেলা হয়েছে: $name", "Key deleted: $name"))
-+            }
-+            return true
-+        }
-         // Dashboard.
-         if (n.contains("ড্যাশবোর্ড") || n.contains("dashboard")) {
++        if (n.contains("মেমরি রিস্টোর") || n.contains("memory restore")) {
++            val follow = MemoryPolicy.parseMemoryFollowUp(text)
++            when (follow) {
++                is MemoryPolicy.MemoryFollowUp.RestoreBackup -> {
++                    scope.launch {
++                        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                        val ok = memoryStore.restoreBackup(follow.json)
++                        auditLog.append("memory_restore", if (ok) "ok" else "fail")
++                        speakThenListen(if (ok) tr("রিস্টোর করা হয়েছে।", "Restored.") else tr("রিস্টোর হয়নি।", "Restore failed."))
++                    }
++                }
++                is MemoryPolicy.MemoryFollowUp.Restore -> if (follow.id.isNotBlank()) {
++                    scope.launch {
++                        _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                        val ok = memoryStore.restore(follow.id)
++                        auditLog.append("memory_restore", follow.id)
++                        speakThenListen(if (ok) tr("রিস্টোর করা হয়েছে।", "Restored.") else tr("পাওয়া যায়নি।", "Not found."))
++                    }
++                } else {
++                    pendingMemoryAction = true
++                    scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("ব্যাকআপ JSON বা id দিন।", "Give backup JSON or id.")) }
++                }
++                else -> {
++                    pendingMemoryAction = true
++                    scope.launch { _state.update { it.copy(phase = Phase.THINKING, partial = "") }; speakThenListen(tr("ব্যাকআপ JSON দিন।", "Give backup JSON.")) }
++                }
+             }
+             return true
+         }
+@@ -862,17 +1075,11 @@ class SokhaEngine private constructor(private val app: Application) {
+             }
+             return true
+         }
+-        if (n.contains("মেমরি রিস্টোর") || n.contains("memory restore")) {
+-            scope.launch {
+-                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+-                speakThenListen(tr("ব্যাকআপ JSON দিন।", "Give backup JSON."))
+-            }
+-            return true
+-        }
+-        if (n.contains("ডুপ্লিকেট") || n.contains("dedupe")) {
++        if (n.contains("ডুপ্লিকেট") || n.contains("dedupe") || n.contains("মার্জ") || n.contains("merge memory")) {
              scope.launch {
                  _state.update { it.copy(phase = Phase.THINKING, partial = "") }
-+                val lastTask = taskJournal.list().lastOrNull()
-+                val lastStatus = lastTask?.status?.ifBlank { if (lastTask.result.isBlank()) "queued" else "done" } ?: "none"
-                 val reply = tr(
--                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}, এজেন্ট ${AgentCatalog.count()}। সীমা: ফোনে একসাথে 2-3টি এজেন্ট চলে, 1000টি অন কল।",
--                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Limit: phone runs 2-3 agents at once, 1000 on call."
-+                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}, এজেন্ট ${AgentCatalog.count()}। শেষ কাজ: $lastStatus (${lastTask?.durationMs ?: 0}ms)। সীমা: ফোনে একসাথে 2-3টি এজেন্ট চলে, 1000টি অন কল।",
-+                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Limit: phone runs 2-3 agents at once, 1000 on call."
-                 )
-                 speakThenListen(reply)
+                 val r = memoryStore.dedupe()
++                auditLog.append("memory_dedupe", "$r")
+                 speakThenListen(tr("$r টি ডুপ্লিকেট সরানো হয়েছে।", "$r duplicates removed."))
              }
-diff --git a/app/src/main/java/com/irfan/sokha/data/SokhaPrefs.kt b/app/src/main/java/com/irfan/sokha/data/SokhaPrefs.kt
-index ef6676f..437b86a 100644
---- a/app/src/main/java/com/irfan/sokha/data/SokhaPrefs.kt
-+++ b/app/src/main/java/com/irfan/sokha/data/SokhaPrefs.kt
-@@ -67,6 +67,13 @@ class SokhaPrefs(context: Context) {
-             bump()
-         }
- 
-+    var backgroundWorkEnabled: Boolean
-+        get() = sp.getBoolean(KEY_BG_WORK, true)
-+        set(value) {
-+            sp.edit().putBoolean(KEY_BG_WORK, value).apply()
-+            bump()
-+        }
-+
-     var onboardingDone: Boolean
-         get() = sp.getBoolean(KEY_ONBOARDING, false)
-         set(value) {
-@@ -109,6 +116,7 @@ class SokhaPrefs(context: Context) {
-         private const val KEY_SESSION_MIN = "session_minutes"
-         private const val KEY_SCREENSHOT = "screenshot_enabled"
-         private const val KEY_TTS = "tts_enabled"
-+        private const val KEY_BG_WORK = "background_work_enabled"
-         private const val KEY_LIGHT = "light_mode"
-         private const val KEY_ONBOARDING = "onboarding_done"
-         private const val KEY_KEYS = "gemini_keys"
-diff --git a/app/src/main/java/com/irfan/sokha/memory/MemoryPolicy.kt b/app/src/main/java/com/irfan/sokha/memory/MemoryPolicy.kt
-index 4b20bfb..65d596a 100644
---- a/app/src/main/java/com/irfan/sokha/memory/MemoryPolicy.kt
-+++ b/app/src/main/java/com/irfan/sokha/memory/MemoryPolicy.kt
-@@ -281,4 +281,65 @@ object MemoryPolicy {
-         val keys = listOf("otp", "পাসওয়ার্ড", "password", "পিন", "pin", "secret", "token", "cvv", "কার্ড")
-         return keys.any { s.contains(it) }
-     }
-+
-+    // ---------------------------------------------------------------- follow-up commands
-+
-+    sealed class MemoryFollowUp {
-+        data class Correct(val id: String, val text: String = "") : MemoryFollowUp()
-+        data class Forget(val id: String) : MemoryFollowUp()
-+        data class Archive(val id: String) : MemoryFollowUp()
-+        data class Restore(val id: String) : MemoryFollowUp()
-+        data object Dedupe : MemoryFollowUp()
-+        data class Backup(val json: String? = null) : MemoryFollowUp()
-+        data class RestoreBackup(val json: String) : MemoryFollowUp()
-+        data object Unknown : MemoryFollowUp()
