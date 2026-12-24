@@ -1,5 +1,8 @@
 name: Stage 10 Apply
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [main]
@@ -20,6 +23,7 @@ jobs:
         run: chmod +x gradlew
       - name: Apply patch
         run: |
+          printf '\n' >> .stage10/patch
           git apply .stage10/patch && echo "Patch applied OK"
       - name: Compile
         run: ./gradlew :app:compileDebugKotlin --offline --no-daemon 2>&1 | tail -50
