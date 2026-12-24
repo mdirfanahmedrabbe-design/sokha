@@ -18,23 +18,9 @@ jobs:
           java-version: '17'
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-      - name: Patch SokhaEngine
+      - name: Apply patch
         run: |
-          F="app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt"
-          python3 - << 'PYEOF'
-          path = "app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt"
-          with open(path) as f:
-              c = f.read()
-          c = c.replace("import com.irfan.sokha.task.TaskJournal", "import com.irfan.sokha.task.TaskJournal\nimport com.irfan.sokha.task.UnknownTaskPipeline\nimport com.irfan.sokha.task.GeminiUnknownTaskGateway")
-          c = c.replace("    val memoryStore by lazy { MemoryStore(app) }", "    val memoryStore by lazy { MemoryStore(app) }\n    val unknownTaskPipeline by lazy { UnknownTaskPipeline(GeminiUnknownTaskGateway(prefs), taskJournal, auditLog, memoryStore) }")
-          c = c.replace("            scope.launch { runGemini(text, gen) }", "            scope.launch { runUnknownTask(text, gen) }")
-          anchor = "    private suspend fun runGemini("
-          method = "    private suspend fun runUnknownTask(userText: String, gen: Long) {\n          if (gen != generation || !_state.value.sessionActive) return\n          _state.update { it.copy(phase = Phase.THINKING, partial = \"\", thinking = true, planText = \"\") }\n          val text = userText.trim()\n          if (text.isEmpty()) {\n              speakThenListen(tr(\"কাজ বলুন।\", \"Say the task.\"))\n              return\n          }\n          if (!prefs.hasUsableKey()) {\n              speakThenListen(tr(\"এই কাজের জন্য জেমিনি কী দরকার। ‘কী’ ট্যাবে বিনামূল্যের কী যোগ করুন।\", \"This task needs a Gemini key. Add a free key in the Keys tab.\"))\n              return\n          }\n          if (text.length < 4) {\n              speakThenListen(tr(\"আরও স্পষ্ট করে বলুন।\", \"Please say it more clearly.\"))\n              return\n          }\n          try {\n              val result = unknownTaskPipeline.run(text)\n              if (gen != generation || !_state.value.sessionActive) return\n              _state.update { it.copy(planText = \"\", thinking = false) }\n              val reply = result.finalAnswer\n              speakThenListen(reply.ifBlank { tr(\"কোনো টুল চলেনি, তাই কাজ সম্পন্ন হয়নি।\", \"No tool ran, so the task did not finish.\") })\n          } catch (e: Exception) {\n              speakThenListen(tr(\"কাজটি সম্পন্ন করা যায়নি।\", \"The task could not be completed.\"))\n          }\n      }\n\n      "
-          c = c.replace(anchor, method + anchor, 1)
-          with open(path, "w") as f:
-              f.write(c)
-          print("Done")
-          PYEOF
+          git apply .stage10/patch && echo "Patch applied OK"
       - name: Compile
         run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
       - name: Test
@@ -42,6 +28,8 @@ jobs:
       - name: Commit and push
         if: success()
         run: |
+          rm -f .github/workflows/stage10-apply.yml
+          rm -rf .stage10
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
           git add -A
