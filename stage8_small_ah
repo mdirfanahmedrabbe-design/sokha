@@ -1,0 +1,82 @@
+             .put("durationMs", t.durationMs)
+                     .put("errors", t.errors)
+                     .put("fix", t.fix)
++                    .put("status", t.status)
+                     .put("atMs", t.atMs))
+             }
+             return arr.toString()
+@@ -102,6 +121,7 @@ class TaskJournal(context: Context) {
+                         durationMs = o.optLong("durationMs", 0L),
+                         errors = o.optString("errors", ""),
+                         fix = o.optString("fix", ""),
++                        status = o.optString("status", ""),
+                         atMs = o.optLong("atMs", 0L),
+                     ))
+                 }
+diff --git a/app/src/main/java/com/irfan/sokha/ui/ChatScreen.kt b/app/src/main/java/com/irfan/sokha/ui/ChatScreen.kt
+index a805d9b..9b39053 100644
+--- a/app/src/main/java/com/irfan/sokha/ui/ChatScreen.kt
++++ b/app/src/main/java/com/irfan/sokha/ui/ChatScreen.kt
+@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
++import androidx.compose.runtime.collectAsState
++import com.irfan.sokha.agent.TeamResult
+ import com.irfan.sokha.assistant.ChatMessage
+ import com.irfan.sokha.assistant.Phase
+ import com.irfan.sokha.assistant.Role
+@@ -68,6 +70,7 @@ fun ChatScreen(
+     var menuExpanded by remember { mutableStateOf(false) }
+     var wasListening by remember { mutableStateOf(false) }
+     val listState = rememberLazyListState()
++    val lastTeam by engine.lastTeamResult.collectAsState()
+ 
+     LaunchedEffect(state.messages.size) {
+         if (state.messages.isNotEmpty()) {
+@@ -130,6 +133,18 @@ fun ChatScreen(
+             items(state.messages, key = { it.id }) { m ->
+                 ChatBubble(m, lang, green, grey)
+             }
++            if (lastTeam != null) {
++                item {
++                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), modifier = Modifier.fillMaxWidth()) {
++                        Column(Modifier.padding(10.dp)) {
++                            Text(tr(lang, "টিম কাজ", "Team task"), fontWeight = FontWeight.Bold)
++                            Text(lastTeam!!.finalAnswer, fontSize = 14.sp)
++                            if (lastTeam!!.missing.isNotEmpty()) Text(tr(lang, "বাদ: " + lastTeam!!.missing.joinToString(", "), "Missing: " + lastTeam!!.missing.joinToString(", ")), fontSize = 12.sp)
++                            Text(tr(lang, "এজেন্ট: " + lastTeam!!.agents.joinToString(", ") { it.nameBn }, "Agents: " + lastTeam!!.agents.joinToString(", ") { it.nameBn }), fontSize = 12.sp)
++                        }
++                    }
++                }
++            }
+             if (state.sessionActive) {
+                 item {
+                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+diff --git a/app/src/test/java/com/irfan/sokha/AgentCatalogTest.kt b/app/src/test/java/com/irfan/sokha/AgentCatalogTest.kt
+new file mode 100644
+index 0000000..a4cc2f4
+--- /dev/null
++++ b/app/src/test/java/com/irfan/sokha/AgentCatalogTest.kt
+@@ -0,0 +1,52 @@
++package com.irfan.sokha
++
++import com.irfan.sokha.agent.AgentCatalog
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class AgentCatalogTest {
++    @Test
++    fun catalogHasExactly1000UniqueValidAgents() {
++        val agents = AgentCatalog.all()
++        assertEquals(1000, agents.size)
++        assertEquals(1000, agents.map { it.id }.distinct().size)
++        assertEquals(1000, agents.map { it.key }.distinct().size)
++        agents.forEach { a ->
++            assertTrue(a.id.isNotBlank())
++            assertTrue(a.nameBn.isNotBlank())
++            assertTrue(a.key.isNotBlank())
++            assertTrue(a.category.isNotBlank())
++            assertTrue(a.descriptionBn.isNotBlank())
++          
