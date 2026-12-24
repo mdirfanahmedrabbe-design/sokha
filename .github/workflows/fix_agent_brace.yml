@@ -1,0 +1,39 @@
+name: Fix Agent.kt missing brace
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ github.token }}
+      - name: Fix missing closing brace
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/src/main/java/com/irfan/sokha/agent/Agent.kt')
+          s = p.read_text()
+          old = "    }\n\n\nclass AgentOrchestrator("
+          new = "    }\n}\n\n\nclass AgentOrchestrator("
+          if old not in s:
+              print('pattern not found')
+              raise SystemExit(1)
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+          print('fixed')
+          PY
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add app/src/main/java/com/irfan/sokha/agent/Agent.kt
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "Fix Agent.kt missing closing brace for AgentCatalog"
+          git push origin main
