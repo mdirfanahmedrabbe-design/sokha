@@ -20,7 +20,11 @@ jobs:
         run: chmod +x gradlew
       - name: Apply patch
         run: |
-          patch -p1 --fuzz=3 < .stage10/patch && echo "Patch applied OK" || (echo "patch failed, trying git apply"; git apply --3way .stage10/patch && echo "git apply OK")
+          git apply .stage10/patch && echo "Patch applied OK"
+          echo "=== Checking imports ==="
+          grep -n "UnknownTaskPipeline\|GeminiUnknownTaskGateway" app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt | head
+          echo "=== Checking method ==="
+          grep -n "runUnknownTask" app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt | head
       - name: Compile
         run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
       - name: Test
