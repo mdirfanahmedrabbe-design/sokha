@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,9 +92,9 @@ fun ChatScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Row(
-            Modifier.fillMaxWidth().padding(12.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { menuExpanded = true }) {
@@ -130,6 +134,36 @@ fun ChatScreen(
             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (state.messages.isEmpty()) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = tr(lang, "স্বাগতম! আমি সখা।", "Welcome! I am Sokha."),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = tr(lang, "মাইক বোতামে ট্যাপ করে বলুন, বা নিচে লিখুন।", "Tap the mic button to speak, or type below."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("🔊", fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = tr(lang, "শুনছি — বাংলা বা ইংরেজিতে বলুন", "Listening — speak in Bengali or English"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+            }
             items(state.messages, key = { it.id }) { m ->
                 ChatBubble(m, lang, green, grey)
             }
@@ -205,7 +239,7 @@ fun ChatScreen(
         }
 
         Row(
-            Modifier.fillMaxWidth().padding(8.dp),
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { menuExpanded = true }) {
@@ -217,6 +251,11 @@ fun ChatScreen(
                 modifier = Modifier.weight(1f),
                 placeholder = { Text(tr(lang, "লিখুন বা বলুন…", "Type or speak…")) },
                 singleLine = false,
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
             )
             IconButton(onClick = {
                 if (!state.sessionActive) {
@@ -250,8 +289,8 @@ private fun ChatBubble(m: ChatMessage, lang: String, green: Color, grey: Color) 
     val isSokha = m.role == Role.SOKHA
     val align = if (isUser) Arrangement.End else Arrangement.Start
     val bubbleColor = when {
-        isUser -> green
-        isSokha -> grey
+        isUser -> MaterialTheme.colorScheme.primaryContainer
+        isSokha -> MaterialTheme.colorScheme.surfaceVariant
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val time = remember(m.timestampMs) {
@@ -264,7 +303,11 @@ private fun ChatBubble(m: ChatMessage, lang: String, green: Color, grey: Color) 
             modifier = Modifier.fillMaxWidth(0.82f),
         ) {
             Column(Modifier.padding(10.dp)) {
-                Text(text = m.text, fontSize = 14.sp)
+                Text(
+                    text = m.text,
+                    fontSize = 14.sp,
+                    color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                )
                 Text(text = time, fontSize = 10.sp, color = Color.Gray, modifier = Modifier.align(Alignment.End))
             }
         }
