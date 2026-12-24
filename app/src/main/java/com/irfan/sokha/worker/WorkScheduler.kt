@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 object WorkScheduler {
     const val SELF_EVAL_WORK = "sokha_self_eval"
     const val AUTOMATION_WORK = "sokha_automation_queue"
+    const val STORAGE_CLEAN_WORK = "sokha_storage_clean"
 
     fun scheduleSelfEval(context: Context, enabled: Boolean) {
         val wm = WorkManager.getInstance(context.applicationContext)
@@ -36,5 +37,20 @@ object WorkScheduler {
             .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
             .build()
         wm.enqueueUniqueWork(AUTOMATION_WORK, ExistingWorkPolicy.KEEP, request)
+    }
+
+    fun scheduleStorageClean(context: Context, enabled: Boolean) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        if (!enabled) {
+            wm.cancelUniqueWork(STORAGE_CLEAN_WORK)
+            return
+        }
+        val constraints = Constraints.Builder()
+            .setRequiresBatteryNotLow(true)
+            .build()
+        val request = PeriodicWorkRequestBuilder<StorageCleanWorker>(7, TimeUnit.DAYS)
+            .setConstraints(constraints)
+            .build()
+        wm.enqueueUniquePeriodicWork(STORAGE_CLEAN_WORK, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 }
