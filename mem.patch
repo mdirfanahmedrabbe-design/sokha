@@ -132,8 +132,6 @@ index 5d32a30..43df877 100644
          val text = MemoryPolicy.capMemoryText(rawText)
          if (text.isEmpty()) return false
 +        if (MemoryPolicy.isSensitive(text)) return false
-         if (text.isEmpty()) return false
-+        if (MemoryPolicy.isSensitive(text)) return false
          ensureLoaded()
          val idx = itemsCache.indexOfFirst { it.id == id }
          if (idx < 0) return false
