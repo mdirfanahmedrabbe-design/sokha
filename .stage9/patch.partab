@@ -1,0 +1,100 @@
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -28,6 +28,7 @@ import com.irfan.sokha.macro.MacroStore
+ import com.irfan.sokha.skill.SkillStore
+ import com.irfan.sokha.task.TaskJournal
+ import com.irfan.sokha.audit.AuditLog
++import com.irfan.sokha.worker.WorkScheduler
+ import com.irfan.sokha.decision.DecisionStore
+ import com.irfan.sokha.automation.AutomationStore
+ import com.irfan.sokha.tools.CustomToolStore
+@@ -132,6 +133,10 @@ class SokhaEngine private constructor(private val app: Application) {
+     private val _lastTeamResult = MutableStateFlow<TeamResult?>(null)
+     val lastTeamResult: StateFlow<TeamResult?> = _lastTeamResult.asStateFlow()
+     fun setLastTeamResult(r: TeamResult?) { _lastTeamResult.value = r }
++
++    private var pendingMailDraft: IntentBuilder.MailDraft? = null
++    private var pendingCalendarEvent: IntentBuilder.CalendarEvent? = null
++    private var pendingMemoryAction: Boolean = false
+      private var pendingVideoInstruction: String? = null
+     private var pendingVideoPlan: VideoEditPlan? = null
+     val chatHistoryStore = ChatHistoryStore(app)
+@@ -157,6 +162,32 @@ class SokhaEngine private constructor(private val app: Application) {
+             }
+     }
+ 
++    fun scheduleBackgroundWork(enabled: Boolean = prefs.backgroundWorkEnabled) {
++        val granted = try {
++            val pm = app.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
++            pm.isIgnoringBatteryOptimizations(app.packageName)
++        } catch (e: Exception) { false }
++        if (enabled && !granted && android.os.Build.VERSION.SDK_INT >= 31) {
++            try {
++                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + app.packageName))
++                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
++                app.startActivity(intent)
++            } catch (e: Exception) { }
++            speakThenListen(tr("ব্যাটারি অপটিমাইজেশন বন্ধ না থাকলে ব্যাকগ্রাউন্ড কাজ চলবে না। সেটিংসে বন্ধ করুন।", "Background work will not run while battery optimization is on. Turn it off in settings."))
++        }
++        WorkScheduler.scheduleSelfEval(app, enabled && granted)
++        if (enabled && granted) {
++            try { WorkScheduler.runPendingAutomationOnce(app) } catch (e: Exception) { }
++        }
++        prefs.backgroundWorkEnabled = enabled
++    }
++
++    fun clearLargeTaskContext() {
++        try { history.clear() } catch (e: Exception) { }
++        _state.update { it.copy(planText = "", partial = "") }
++        try { memoryStore.clearTaskContext() } catch (e: Exception) { }
++    }
++
+     fun tr(bn: String, en: String): String = if (prefs.language == "en") en else bn
+ 
+     private fun currentLanguageTag(): String = if (prefs.language == "en") "en-US" else "bn-BD"
+@@ -421,7 +452,39 @@ class SokhaEngine private constructor(private val app: Application) {
+                     addMessage(Role.USER, text)
+                     val acts = pendingActions
+                     pendingActions = emptyList()
++                    val mail = pendingMailDraft
++                    val cal = pendingCalendarEvent
++                    pendingMailDraft = null
++                    pendingCalendarEvent = null
+                     _state.update { it.copy(pendingConfirm = null) }
++                    if (mail != null) {
++                        scope.launch {
++                            try {
++                                val intent = IntentBuilder.mailDraftIntent(mail.recipient, mail.subject, mail.body)
++                                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
++                                app.startActivity(intent)
++                                auditLog.append("mail_draft_opened", "${mail.recipient} ${mail.subject}")
++                                speakThenListen(tr("মেইল লেখার স্ক্রিন খুলেছি; পাঠানোর বোতাম আপনি চাপবেন।", "I opened the mail compose screen; you press Send."))
++                            } catch (e: Exception) {
++                                speakThenListen(tr("মেইল স্ক্রিন খোলা যায়নি।", "Could not open the mail screen."))
++                            }
++                        }
++                        return
++                    }
++                    if (cal != null) {
++                        scope.launch {
++                            try {
++                                val intent = IntentBuilder.calendarInsertIntent(cal.title, cal.beginTimeMs, cal.endTimeMs, cal.description, cal.location)
++                                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
++                                app.startActivity(intent)
++                                auditLog.append("calendar_insert_opened", "${cal.title}")
++                                speakThenListen(tr("ক্যালেন্ডার যোগের স্ক্রিন খুলেছি; সংরক্ষণ আপনি করবেন।", "I opened the calendar insert screen; you save it."))
++                            } catch (e: Exception) {
++                                speakThenListen(tr("ক্যালেন্ডার স্ক্রিন খোলা যায়নি।", "Could not open the calendar screen."))
++                            }
++                        }
++                        return
++                    }
+                     scope.launch { executeConfirmed(acts, gen) }
+                 }
+                 else -> {
+@@ -432,6 +495,62 @@ class SokhaEngine private constructor(private val app: Application) {
+             return
+         }
+ 
++        if (pendingMemoryAction) {
++            pendingMemoryAction = false
