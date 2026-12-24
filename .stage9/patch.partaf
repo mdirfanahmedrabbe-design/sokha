@@ -1,0 +1,52 @@
++    }
++
++    @Synchronized
++    fun markRunning(id: String, nowMs: Long = System.currentTimeMillis()): Boolean {
++        val list = load().toMutableList()
++        val idx = list.indexOfFirst { it.id == id }
++        if (idx < 0) return false
++        list[idx] = list[idx].copy(status = "running", startedAtMs = nowMs)
++        save(list)
++        return true
++    }
++
++    @Synchronized
++    fun complete(id: String, status: String, result: String, error: String = "", nowMs: Long = System.currentTimeMillis()): Boolean {
++        val list = load().toMutableList()
++        val idx = list.indexOfFirst { it.id == id }
++        if (idx < 0) return false
++        val entry = list[idx]
++        val duration = if (entry.startedAtMs > 0) nowMs - entry.startedAtMs else if (entry.atMs > 0) nowMs - entry.atMs else 0L
++        list[idx] = entry.copy(status = status, result = result, error = error, completedAtMs = nowMs, durationMs = duration)
++        save(list)
++        return true
++    }
++
++    @Synchronized
++    fun update(id: String, status: String? = null, result: String? = null, error: String? = null, nowMs: Long = System.currentTimeMillis()): Boolean {
++        val list = load().toMutableList()
++        val idx = list.indexOfFirst { it.id == id }
++        if (idx < 0) return false
++        val e = list[idx]
++        list[idx] = e.copy(
++            status = status ?: e.status,
++            result = result ?: e.result,
++            error = error ?: e.error,
++            completedAtMs = if (status == "done" || status == "failed" || status == "error") nowMs else e.completedAtMs,
++            durationMs = if (status == "done" || status == "failed" || status == "error") {
++                if (e.startedAtMs > 0) nowMs - e.startedAtMs else if (e.atMs > 0) nowMs - e.atMs else 0L
++            } else e.durationMs
++        )
++        save(list)
++        return true
++    }
++
+     private fun add(e: TaskEntry) {
+         val list = load().toMutableList()
+         list.add(0, e)
+         if (list.size > 500) list.subList(500, list.size).clear()
+         save(list)
+     }
+ 
+     private fun load(): MutableList<TaskEntry> =
+         try { SokhaPrefs... (truncated by tool? no) 
