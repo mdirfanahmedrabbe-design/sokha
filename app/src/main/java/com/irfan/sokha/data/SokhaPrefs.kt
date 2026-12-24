@@ -1,134 +1,41 @@
 package com.irfan.sokha.data
 
-import android.content.Context
-import com.irfan.sokha.ai.ApiKey
-import com.irfan.sokha.ai.KeyRotation
-import kotlinx.coroutines.flow.MutableStateFlow
-
-/** Small SharedPreferences store. All API keys stay on this device. */
-class SokhaPrefs(context: Context) {
-    private val appContext = context.applicationContext
-    private val sp = appContext.getSharedPreferences("sokha_prefs", Context.MODE_PRIVATE)
-
-    /** Light mode default: ON for low-RAM devices or phones with less than 3 GB total RAM. */
-    val defaultLightMode: Boolean = run {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        val mi = android.app.ActivityManager.MemoryInfo()
-        try { am?.getMemoryInfo(mi) } catch (e: Exception) { }
-        com.irfan.sokha.perf.LightModePolicy.shouldEnableByDefault(mi.totalMem, am?.isLowRamDevice == true)
-    }
-
-    /** Bumped on every change so Compose screens can recompose. */
-    val changes = MutableStateFlow(0)
-
-    /** Keys are also exposed as a flow for the key manager screen. */
-    val keysFlow = MutableStateFlow(KeyRotation.fromJson(sp.getString(KEY_KEYS, null)))
+class SokhaPrefs(private val context: android.content.Context) {
+    private val sp = context.getSharedPreferences("sokha_prefs", android.content.Context.MODE_PRIVATE)
 
     var language: String
-        get() = sp.getString(KEY_LANG, "bn") ?: "bn"
-        set(value) {
-            sp.edit().putString(KEY_LANG, if (value == "en") "en" else "bn").apply()
-            bump()
-        }
+        get() = sp.getString("language", "bn") ?: "bn"
+        set(v) = sp.edit().putString("language", v).apply()
 
     var model: String
-        get() = sp.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL
-        set(value) {
-            sp.edit().putString(KEY_MODEL, value).apply()
-            bump()
-        }
+        get() = sp.getString("model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
+        set(v) = sp.edit().putString("model", v).apply()
 
     var sessionMinutes: Int
-        get() = sp.getInt(KEY_SESSION_MIN, 10).coerceIn(1, 60)
-        set(value) {
-            sp.edit().putInt(KEY_SESSION_MIN, value.coerceIn(1, 60)).apply()
-            bump()
-        }
+        get() = sp.getInt("session_minutes", 10)
+        set(v) = sp.edit().putInt("session_minutes", v).apply()
 
-    var screenshotEnabled: Boolean
-        get() = sp.getBoolean(KEY_SCREENSHOT, false)
-        set(value) {
-            sp.edit().putBoolean(KEY_SCREENSHOT, value).apply()
-            bump()
-        }
-
-    var wakeWordEnabled: Boolean
-        get() = sp.getBoolean(KEY_WAKE_WORD, false)
-        set(value) {
-            sp.edit().putBoolean(KEY_WAKE_WORD, value).apply()
-            bump()
-        }
-
-
-    /** "হালকা মোড (2 GB RAM)": smaller screenshots, shorter history, lower memory use. */
     var lightMode: Boolean
-        get() = sp.getBoolean(KEY_LIGHT, defaultLightMode)
-        set(value) {
-            sp.edit().putBoolean(KEY_LIGHT, value).apply()
-            bump()
-        }
+        get() = sp.getBoolean("light_mode", false)
+        set(v) = sp.edit().putBoolean("light_mode", v).apply()
 
     var ttsEnabled: Boolean
-        get() = sp.getBoolean(KEY_TTS, true)
-        set(value) {
-            sp.edit().putBoolean(KEY_TTS, value).apply()
-            bump()
-        }
+        get() = sp.getBoolean("tts_enabled", true)
+        set(v) = sp.edit().putBoolean("tts_enabled", v).apply()
 
     var backgroundWorkEnabled: Boolean
-        get() = sp.getBoolean(KEY_BG_WORK, true)
-        set(value) {
-            sp.edit().putBoolean(KEY_BG_WORK, value).apply()
-            bump()
-        }
+        get() = sp.getBoolean("background_work", true)
+        set(v) = sp.edit().putBoolean("background_work", v).apply()
 
-    var onboardingDone: Boolean
-        get() = sp.getBoolean(KEY_ONBOARDING, false)
-        set(value) {
-            sp.edit().putBoolean(KEY_ONBOARDING, value).apply()
-            bump()
-        }
+    var briefingEnabled: Boolean
+        get() = sp.getBoolean("briefing_enabled", true)
+        set(v) = sp.edit().putBoolean("briefing_enabled", v).apply()
 
-    var currentKeyId: String?
-        get() = sp.getString(KEY_CURRENT, null)
-        set(value) {
-            sp.edit().putString(KEY_CURRENT, value).apply()
-            bump()
-        }
+    var briefingHour: Int
+        get() = sp.getInt("briefing_hour", 8)
+        set(v) = sp.edit().putInt("briefing_hour", v).apply()
 
-    var keys: List<ApiKey>
-        get() = keysFlow.value
-        set(value) {
-            sp.edit().putString(KEY_KEYS, KeyRotation.toJson(value)).apply()
-            keysFlow.value = value
-            bump()
-        }
-
-    fun hasUsableKey(nowMs: Long = System.currentTimeMillis()): Boolean =
-        KeyRotation.pick(keys, currentKeyId, nowMs) != null
-
-    private fun bump() {
-        changes.value = changes.value + 1
-    }
-
-    companion object {
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
-        val MODELS = listOf(
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-2.0-flash",
-            "gemini-2.0-flash-lite",
-        )
-        private const val KEY_LANG = "language"
-        private const val KEY_MODEL = "model"
-        private const val KEY_SESSION_MIN = "session_minutes"
-        private const val KEY_SCREENSHOT = "screenshot_enabled"
-        private const val KEY_WAKE_WORD = "wake_word_enabled"
-        private const val KEY_TTS = "tts_enabled"
-        private const val KEY_BG_WORK = "background_work_enabled"
-        private const val KEY_LIGHT = "light_mode"
-        private const val KEY_ONBOARDING = "onboarding_done"
-        private const val KEY_KEYS = "gemini_keys"
-        private const val KEY_CURRENT = "current_key_id"
-    }
+    var briefingMinute: Int
+        get() = sp.getInt("briefing_minute", 0)
+        set(v) = sp.edit().putInt("briefing_minute", v).apply()
 }
