@@ -25,6 +25,8 @@ class AutoSendStore(context: Context) {
     fun setContact(contact: String, enabled: Boolean) { perContact[contact.trim().lowercase()] = enabled; save() }
     fun isAutoSend(contact: String): Boolean = WhatsAppPolicy.isAutoSendEnabled(global, contact, perContact)
 
+    fun contacts(): List<String> = perContact.keys.sorted()
+
     private fun save() {
         try {
             val o = JSONObject()

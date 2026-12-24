@@ -47,15 +47,22 @@ class AppController(private val context: Context) {
         }
     }
 
-    /** Returns a screenshot placeholder path; full capture requires MediaProjection (not available here). */
-    fun screenshot(): String? {
+    /** Captures one on-demand screenshot as base64 JPEG when MediaProjection is active. */
+    suspend fun screenshot(): String? {
         return try {
-            // Accessibility service cannot capture pixels directly; return null honestly.
-            null
+            if (!ScreenCaptureManager.isActive) return null
+            ScreenCaptureManager.captureJpegBase64(VisionPolicy.MAX_WIDTH, VisionPolicy.JPEG_QUALITY)
         } catch (e: Exception) {
             null
         }
     }
+
+    suspend fun screenshotBase64(): String? = screenshot()
+
+    fun hasScreenCapture(): Boolean = ScreenCaptureManager.isActive
+
+    fun screenCapturePermissionMessage(lang: String = "bn"): String =
+        VisionPolicy.permissionMessage(lang)
 
     /** Runs a small list of step strings in the given app. */
     fun runInApp(packageName: String?, steps: List<String>): String {

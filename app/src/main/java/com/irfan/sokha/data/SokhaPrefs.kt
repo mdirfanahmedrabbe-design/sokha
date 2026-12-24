@@ -52,6 +52,14 @@ class SokhaPrefs(context: Context) {
             bump()
         }
 
+    var wakeWordEnabled: Boolean
+        get() = sp.getBoolean(KEY_WAKE_WORD, false)
+        set(value) {
+            sp.edit().putBoolean(KEY_WAKE_WORD, value).apply()
+            bump()
+        }
+
+
     /** "হালকা মোড (2 GB RAM)": smaller screenshots, shorter history, lower memory use. */
     var lightMode: Boolean
         get() = sp.getBoolean(KEY_LIGHT, defaultLightMode)
@@ -115,6 +123,7 @@ class SokhaPrefs(context: Context) {
         private const val KEY_MODEL = "model"
         private const val KEY_SESSION_MIN = "session_minutes"
         private const val KEY_SCREENSHOT = "screenshot_enabled"
+        private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_TTS = "tts_enabled"
         private const val KEY_BG_WORK = "background_work_enabled"
         private const val KEY_LIGHT = "light_mode"
