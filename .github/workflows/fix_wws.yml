@@ -1,1 +1,20 @@
-PLACEHOLDER
+name: fix wws
+on:
+  workflow_dispatch:
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Write file
+        run: |
+          echo "cGFja2FnZSBjb20uaXJmYW4uc29raGEuc2VydmljZQoK" | base64 -d > app/src/main/java/com/irfan/sokha/service/WakeWordService.kt
+      - name: Commit
+        run: |
+          git config user.email "mdirfanahmedrabbe@gmail.com"
+          git config user.name "mdirfanahmedrabbe-design"
+          git add -A
+          git commit -m "Fix WakeWordService.kt"
+          git push
