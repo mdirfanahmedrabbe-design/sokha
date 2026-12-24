@@ -1,7 +1,8 @@
 name: Stage 10 Apply
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
 
 jobs:
   apply:
@@ -71,7 +72,6 @@ GATEWAY
       - name: Patch SokhaEngine.kt
         run: |
           python3 << 'PYEOF'
-          import re
           path = "app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt"
           with open(path, "r") as f:
               content = f.read()
