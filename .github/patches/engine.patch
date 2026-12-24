@@ -1,0 +1,155 @@
+diff --git a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+index 7e7ad5a..8c6e7b0 100644
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -463,6 +463,10 @@ class SokhaEngine private constructor(private val app: Application) {
+         }
+     }
+ 
++    fun handleTextFromPopup(text: String) {
++        onHeard(text)
++    }
++
+     private fun onHeard(raw: String) {
+         val text = raw.trim()
+         if (text.isEmpty() || !_state.value.sessionActive) { scheduleListen(500); return }
+@@ -1073,8 +1077,43 @@ class SokhaEngine private constructor(private val app: Application) {
+     /**
+      * Stage 16 command handling. Returns true if the command was handled here.
+      */
++    fun describeCameraFrame(base64: String?) {
++        scope.launch {
++            _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++            if (base64 == null) {
++                speakThenListen(tr("ক্যামেরা থেকে ছবি নেওয়া যায়নি।", "Could not capture a photo from the camera."))
++                return@launch
++            }
++            val key = prefs.keys.firstOrNull { it.enabled && it.key.isNotBlank() }
++            if (key == null) {
++                speakThenListen(tr("জেমিনি কী সেট করা নেই, তাই ছবি বর্ণনা করা যাচ্ছে না।", "No Gemini key is set, so I cannot describe the photo."))
++                return@launch
++            }
++            val turns = listOf(GeminiClient.Turn("user", "সংক্ষেপে বাংলায় বলো এতে কী দেখা যাচ্ছে"))
++            val res = callGemini(turns, base64, generation, "You are a helpful assistant. Answer in Bengali.")
++            val reply = when (res) {
++                is Outcome.Ok -> res.text
++                is Outcome.Error -> res.message
++            }
++            addMessage(Role.SOKHA, reply)
++            speakThenListen(reply)
++        }
++    }
++
+     private fun handleStage16(text: String, gen: Long): Boolean {
+         val n = OfflineCommandParser.normalize(text)
++        if (n.contains("আমাকে দেখো") || n.contains("look at me") || n.contains("describe what you see")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                // Delegate capture to WorkOverlayService if available
++                try {
++                    com.irfan.sokha.service.WorkOverlayService.instance?.captureAndDescribe()
++                } catch (e: Exception) {
++                    speakThenListen(tr("ক্যামেরা পাওয়া যায়নি।", "Camera not available."))
++                }
++            }
++            return true
++        }
+         if (n.contains("শেষ কাজের রিপোর্ট") || n.contains("last task report") || n.contains("task report")) {
+             scope.launch {
+                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+@@ -1537,6 +1576,9 @@ class SokhaEngine private constructor(private val app: Application) {
+ 
+     private suspend fun runAutonomousTask(goal: String, gen: Long) {
+         if (gen != generation || !_state.value.sessionActive) return
++        com.irfan.sokha.job.JobControl.reset()
++        try { com.irfan.sokha.service.WorkOverlayService.show(app) } catch (e: Exception) { }
++        try { com.irfan.sokha.service.JobVoiceListener.start(app) } catch (e: Exception) { }
+         _state.update { it.copy(phase = Phase.THINKING, partial = "", thinking = true) }
+         val system = "Return only JSON: {\"steps\":[{\"action\":\"openApp|tapText|typeInto|scroll|back|home|waitForText|screenshot|waOpenChat|waRead|waSend\",\"arg\":\"...\",\"text\":\"optional expected screen text\"}]}. Max 25 steps. Never include money, send, password, captcha, otp or payment steps; if such is needed return {\"ask\":\"Bengali question\"}."
+         val turns = listOf(GeminiClient.Turn("user", "লক্ষ্য: $goal\nএকটি JSON প্ল্যান দিন।"))
+@@ -1567,8 +1609,27 @@ class SokhaEngine private constructor(private val app: Application) {
+         val startMs = System.currentTimeMillis()
+         val maxMs = TaskRunnerPolicy.MAX_MINUTES * 60 * 1000L
+         var aborted = false
++        var interrupted = false
+         for (step in steps) {
+-            if (gen != generation || !_state.value.sessionActive) return
++            if (gen != generation || !_state.value.sessionActive) { interrupted = true; break }
++            if (com.irfan.sokha.job.JobControl.isStopped()) { interrupted = true; break }
++            com.irfan.sokha.job.JobControl.waitIfPaused()
++            if (com.irfan.sokha.job.JobControl.isStopped()) { interrupted = true; break }
++            if (com.irfan.sokha.job.JobControl.consumeDrop()) {
++                failed.add(tr("বাদ দেওয়া হয়েছে: ${step.action}", "Dropped: ${step.action}"))
++                continue
++            }
++            // Battery care: pause when low.
++            try {
++                val bm = app.getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
++                val level = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
++                val charging = bm.isCharging
++                if (com.irfan.sokha.battery.BatteryCarePolicy.shouldPauseHeavyWork(level, charging)) {
++                    speakThenListen(tr("ব্যাটারি কম, কাজ থামানো হচ্ছে।", "Battery low, pausing work."))
++                    com.irfan.sokha.job.JobControl.pause()
++                    com.irfan.sokha.job.JobControl.waitIfPaused()
++                }
++            } catch (e: Exception) { }
+             if (System.currentTimeMillis() - startMs > maxMs) { failed.add(tr("সময় শেষ", "Time up")); break }
+             if (!TaskRunnerPolicy.validateStep(step)) { failed.add(tr("অবৈধ ধাপ: ${step.action}", "Invalid step: ${step.action}")); continue }
+             val guardText = (step.arg + " " + step.text)
+@@ -1577,6 +1638,13 @@ class SokhaEngine private constructor(private val app: Application) {
+                 failed.add(tr("মানুষের অনুমতি লাগে: ${step.action}", "Needs human approval: ${step.action}"))
+                 break
+             }
++            // Speak step
++            try {
++                com.irfan.sokha.service.WorkOverlayService.updateStep("${step.action} ${step.arg}".trim(), "${did.size + 1}/${steps.size}")
++            } catch (e: Exception) { }
++            if (prefs.popupVoiceEnabled) {
++                try { speakThenListen(tr("ধাপ ${did.size + 1}: ${step.action} ${step.arg}", "Step ${did.size + 1}: ${step.action} ${step.arg}")) } catch (e: Exception) { }
++            }
+             var ok = false
+             var attempts = 0
+             while (attempts <= TaskRunnerPolicy.MAX_RETRIES && !ok) {
+@@ -1586,7 +1654,7 @@ class SokhaEngine private constructor(private val app: Application) {
+                     ok = appController.waitForText(step.text, 3000)
+                 }
+                 if (!ok && attempts <= TaskRunnerPolicy.MAX_RETRIES) {
+-                    kotlinx.coroutines.delay(500)
++                    if (!com.irfan.sokha.job.JobControl.isFastMode()) kotlinx.coroutines.delay(500)
+                 }
+             }
+             val desc = "${step.action} ${step.arg}".trim()
+@@ -1608,13 +1676,16 @@ class SokhaEngine private constructor(private val app: Application) {
+                 id = java.util.UUID.randomUUID().toString().take(8),
+                 goal = goal,
+                 steps = did.toList(),
+-                result = if (failed.isEmpty()) "সফল" else "আংশিক",
++                result = if (interrupted) "থামানো" else if (failed.isEmpty()) "সফল" else "আংশিক",
+                 durationMs = System.currentTimeMillis() - startMs,
+-                interrupted = aborted,
++                interrupted = aborted || interrupted,
+             ))
+         } catch (e: Exception) { }
+         addMessage(Role.SOKHA, report)
+-        speakThenListen(if (aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখুন।", "Done. See report."))
++        try { com.irfan.sokha.service.JobVoiceListener.stop() } catch (e: Exception) { }
++        try { com.irfan.sokha.service.WorkOverlayService.hide(app) } catch (e: Exception) { }
++        com.irfan.sokha.job.JobControl.end()
++        speakThenListen(if (interrupted || aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখো।", "Done. See report."))
+     }
+ 
+     private suspend fun runRemember(remembered: String, gen: Long) {
+@@ -2042,7 +2113,12 @@ class SokhaEngine private constructor(private val app: Application) {
+                 unchanged = 0
+             }
+             prevScreen = screen
+-            val wantImage = prefs.screenshotEnabled && ScreenCaptureManager.isActive && !visionDisabled &&
++            // Battery care: skip vision when battery is low.
++            val bm = try { app.getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager } catch (e: Exception) { null }
++            val battLevel = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
++            val battCharging = bm?.isCharging ?: false
++            val batteryLow = com.irfan.sokha.battery.BatteryCarePolicy.shouldPauseHeavyWork(battLevel, battCharging)
++            val wantImage = !batteryLow && prefs.screenshotEnabled && ScreenCaptureManager.isActive && !visionDisabled &&
+                 LightModePolicy.shouldSendScreenshot(
+                     screenshotEnabled = true,
+                     lightMode = light,
