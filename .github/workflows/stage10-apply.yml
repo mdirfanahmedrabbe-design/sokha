@@ -18,7 +18,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
       - name: Apply patch
-        run: git apply .stage10/patch
+        run: |
+          git apply --verbose .stage10/patch || (echo "git apply failed, trying patch command"; patch -p1 < .stage10/patch)
       - name: Compile
         run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
       - name: Test
