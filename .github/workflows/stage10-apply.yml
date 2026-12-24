@@ -20,7 +20,7 @@ jobs:
         run: chmod +x gradlew
       - name: Apply patch
         run: |
-          git apply .stage10/patch && echo "Patch applied OK"
+          patch -p1 --fuzz=3 < .stage10/patch && echo "Patch applied OK" || (echo "patch failed, trying git apply"; git apply --3way .stage10/patch && echo "git apply OK")
       - name: Compile
         run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
       - name: Test
