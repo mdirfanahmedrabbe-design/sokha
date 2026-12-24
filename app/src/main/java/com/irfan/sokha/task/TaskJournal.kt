@@ -13,6 +13,7 @@ data class TaskEntry(
     val durationMs: Long = 0L,
     val errors: String = "",
     val fix: String = "",
+    val status: String = "",
     val atMs: Long = System.currentTimeMillis(),
 )
 
@@ -29,6 +30,23 @@ class TaskJournal(context: Context) {
         items.add(entry)
         if (items.size > 500) items.removeAt(0)
         persist(items)
+    }
+
+    @Synchronized
+    fun update(id: String, result: String = "", durationMs: Long = 0L, errors: String = "", fix: String = "", status: String = ""): Boolean {
+        val items = load().toMutableList()
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        val old = items[idx]
+        items[idx] = old.copy(
+            result = if (result.isBlank()) old.result else result,
+            durationMs = if (durationMs <= 0L) old.durationMs else durationMs,
+            errors = if (errors.isBlank()) old.errors else errors,
+            fix = if (fix.isBlank()) old.fix else fix,
+            status = if (status.isBlank()) old.status else status,
+        )
+        persist(items)
+        return true
     }
 
     @Synchronized
@@ -80,6 +98,7 @@ class TaskJournal(context: Context) {
                     .put("durationMs", t.durationMs)
                     .put("errors", t.errors)
                     .put("fix", t.fix)
+                    .put("status", t.status)
                     .put("atMs", t.atMs))
             }
             return arr.toString()
@@ -102,6 +121,7 @@ class TaskJournal(context: Context) {
                         durationMs = o.optLong("durationMs", 0L),
                         errors = o.optString("errors", ""),
                         fix = o.optString("fix", ""),
+                        status = o.optString("status", ""),
                         atMs = o.optLong("atMs", 0L),
                     ))
                 }

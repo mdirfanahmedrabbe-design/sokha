@@ -70,7 +70,7 @@ class MemoryStore(context: Context) {
     }
 
     @Synchronized
-    fun add(rawText: String, category: String? = null, pinned: Boolean = false, nowMs: Long = System.currentTimeMillis(), topic: String = "", project: String = "", tag: String = "", source: String = "", confidence: Int = 100): MemoryEntry? {
+    fun add(rawText: String, category: String? = null, pinned: Boolean = false, nowMs: Long = System.currentTimeMillis(), topic: String = "", project: String = "", tag: String = "", source: String = "", confidence: Int = 100, agentId: String = ""): MemoryEntry? {
         val text = MemoryPolicy.capMemoryText(rawText)
         if (text.isEmpty()) return null
         if (MemoryPolicy.isSensitive(text)) return null
@@ -98,6 +98,7 @@ class MemoryStore(context: Context) {
             source = source,
             confidence = confidence,
             conflict = conflict,
+            agentId = agentId,
         )
         itemsCache.add(entry)
         persistItems()

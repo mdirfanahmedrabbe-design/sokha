@@ -31,7 +31,12 @@ import com.irfan.sokha.audit.AuditLog
 import com.irfan.sokha.decision.DecisionStore
 import com.irfan.sokha.automation.AutomationStore
 import com.irfan.sokha.tools.CustomToolStore
-import android.net.Uri
+import com.irfan.sokha.agent.AgentCatalog
+import com.irfan.sokha.agent.AgentOrchestrator
+import com.irfan.sokha.agent.GeminiAgentGateway
+import com.irfan.sokha.agent.TeamResult
+import com.irfan.sokha.vault.VaultStore
+ import android.net.Uri
 import com.irfan.sokha.video.VideoCommandParser
 import com.irfan.sokha.video.VideoEditFlow
 import com.irfan.sokha.video.VideoEditPlan
@@ -122,8 +127,12 @@ class SokhaEngine private constructor(private val app: Application) {
     val auditLog by lazy { AuditLog(app) }
     val decisionStore by lazy { DecisionStore(app) }
     val automationStore by lazy { AutomationStore(app) }
-    val customToolStore by lazy { CustomToolStore(app) }
-    private var pendingVideoInstruction: String? = null
+        val customToolStore by lazy { CustomToolStore(app) }
+    val agentOrchestrator by lazy { AgentOrchestrator(GeminiAgentGateway(prefs), auditLog, taskJournal, memoryStore, this) }
+    private val _lastTeamResult = MutableStateFlow<TeamResult?>(null)
+    val lastTeamResult: StateFlow<TeamResult?> = _lastTeamResult.asStateFlow()
+    fun setLastTeamResult(r: TeamResult?) { _lastTeamResult.value = r }
+     private var pendingVideoInstruction: String? = null
     private var pendingVideoPlan: VideoEditPlan? = null
     val chatHistoryStore = ChatHistoryStore(app)
 
@@ -467,6 +476,7 @@ class SokhaEngine private constructor(private val app: Application) {
             return
         }
         // Stage 7: skill library, task journal, memory upgrades, decisions, automation, tools, audit, dashboard, honest limits.
+        if (handleStage8(text, gen)) return
         if (handleStage7(text, gen)) return
 
         // Offline first: remember facts, add timed tasks, reminders and custom app triggers.
@@ -635,6 +645,98 @@ class SokhaEngine private constructor(private val app: Application) {
     private fun notificationsAllowedNow(): Boolean =
         android.os.Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Stage 8 command handling. Returns true if the command was handled here.
+     */
+    private fun handleStage8(text: String, gen: Long): Boolean {
+        val n = OfflineCommandParser.normalize(text)
+        // Agent list.
+        if (n.contains("এজেন্ট তালিকা") || n.contains("agent list") || n.contains("agent catalog")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val list = AgentCatalog.all().take(20).joinToString("\n") { "${it.id} ${it.nameBn}" }
+                speakThenListen(tr("মোট ${AgentCatalog.count()} এজেন্ট। প্রথম 20:\n$list", "Total ${AgentCatalog.count()} agents. First 20:\n$list"))
+            }
+            return true
+        }
+        // Agent search.
+        if (n.contains("এজেন্ট খোঁজ") || n.contains("agent search") || n.contains("agent find")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val q = text.substringAfter("খোঁজ").trim().ifBlank { text.substringAfter("search").trim() }.ifBlank { text }
+                val res = AgentCatalog.search(q).take(10)
+                val reply = if (res.isEmpty()) tr("কিছু পাইনি।", "Nothing found.")
+                else tr("পাওয়া গেছে: " + res.joinToString(", ") { it.nameBn }, "Found: " + res.joinToString(", ") { it.nameBn })
+                speakThenListen(reply)
+            }
+            return true
+        }
+        // Disable / enable agent.
+        if (n.contains("এজেন্ট বন্ধ") || n.contains("agent disable") || n.contains("agent off")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val name = text.substringAfter("বন্ধ").trim().ifBlank { text.substringAfter("disable").trim() }
+                val ok = AgentCatalog.setEnabled(name, false)
+                speakThenListen(if (ok) tr("বন্ধ করা হয়েছে: $name", "Disabled: $name") else tr("পাওয়া যায়নি: $name", "Not found: $name"))
+            }
+            return true
+        }
+        if (n.contains("এজেন্ট চালু") || n.contains("agent enable") || n.contains("agent on")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val name = text.substringAfter("চালু").trim().ifBlank { text.substringAfter("enable").trim() }
+                val ok = AgentCatalog.setEnabled(name, true)
+                speakThenListen(if (ok) tr("চালু করা হয়েছে: $name", "Enabled: $name") else tr("পাওয়া যায়নি: $name", "Not found: $name"))
+            }
+            return true
+        }
+        // Last team members.
+        if (n.contains("শেষ কাজে কে কে ছিল") || n.contains("last team") || n.contains("who worked")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val r = _lastTeamResult.value
+                val reply = r?.let { tr("শেষ কাজে ছিল: " + it.agents.joinToString(", ") { a -> a.nameBn }, "Last team: " + it.agents.joinToString(", ") { a -> a.nameBn }) }
+                    ?: tr("এখনো কোনো টিম কাজ নেই।", "No team task yet.")
+                speakThenListen(reply)
+            }
+            return true
+        }
+        // Single agent mode: "শুধু <name> <task>"
+        if (n.contains("শুধু") || n.lowercase().contains("only ")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val after = text.substringAfter("শুধু").trim().ifBlank { text.substringAfter("only").trim() }
+                val parts = after.split(Regex("\\s+"), limit = 2)
+                val agentName = parts.getOrElse(0) { "" }
+                val task = parts.getOrElse(1) { "" }.trim()
+                if (task.isBlank()) {
+                    speakThenListen(tr("কাজ বলুন।", "Say the task."))
+                    return@launch
+                }
+                val result = agentOrchestrator.run(task, singleAgentName = agentName, sharedContext = "")
+                val missingLine = if (result.missing.isEmpty()) "" else tr("\nবাদ পড়েছে: ${result.missing.joinToString(", ")}", "\nMissing: ${result.missing.joinToString(", ")}")
+                speakThenListen(result.finalAnswer + missingLine)
+            }
+            return true
+        }
+        // Team mode.
+        if (n.contains("টিম") || n.lowercase().contains("team") || n.contains("এজেন্ট") && n.contains("করো")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val task = text.replace(Regex("টিম|team", RegexOption.IGNORE_CASE), "").trim()
+                if (task.isBlank()) {
+                    speakThenListen(tr("টিম কাজ বলুন, যেমন: টিম এই প্ল্যান বানাও।", "Say the team task, e.g. team make this plan."))
+                    return@launch
+                }
+                val result = agentOrchestrator.run(task)
+                val missingLine = if (result.missing.isEmpty()) "" else tr("\nবাদ পড়েছে: ${result.missing.joinToString(", ")}", "\nMissing: ${result.missing.joinToString(", ")}")
+                speakThenListen(result.finalAnswer + missingLine)
+            }
+            return true
+        }
+        return false
+    }
 
     /**
      * Stage 7 command handling. Returns true if the command was handled here.
@@ -821,7 +923,9 @@ class SokhaEngine private constructor(private val app: Application) {
                 val tools = customToolStore.list()
                 if (tools.isEmpty()) { speakThenListen(tr("কোনো টুল নেই।", "No tools.")); return@launch }
                 val t = tools.first()
-                val status = com.irfan.sokha.tools.CustomToolCaller.health(t, null)
+                val vault = VaultStore(app)
+                val keyVal = vault.loadProfile().extra[t.headerKey] ?: vault.logins().firstOrNull { it.site.equals(t.headerKey, true) }?.password
+                val status = com.irfan.sokha.tools.CustomToolCaller.health(t, keyVal)
                 customToolStore.updateStatus(t.name, status)
                 auditLog.append("tool_health", "${t.name}: $status")
                 speakThenListen(tr("${t.name}: $status", "${t.name}: $status"))
@@ -833,8 +937,8 @@ class SokhaEngine private constructor(private val app: Application) {
             scope.launch {
                 _state.update { it.copy(phase = Phase.THINKING, partial = "") }
                 val reply = tr(
-                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}।",
-                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}."
+                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}, এজেন্ট ${AgentCatalog.count()}। সীমা: ফোনে একসাথে 2-3টি এজেন্ট চলে, 1000টি অন কল।",
+                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Limit: phone runs 2-3 agents at once, 1000 on call."
                 )
                 speakThenListen(reply)
             }

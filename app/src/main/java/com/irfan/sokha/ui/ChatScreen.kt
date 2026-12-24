@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
+import com.irfan.sokha.agent.TeamResult
 import com.irfan.sokha.assistant.ChatMessage
 import com.irfan.sokha.assistant.Phase
 import com.irfan.sokha.assistant.Role
@@ -68,6 +70,7 @@ fun ChatScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var wasListening by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val lastTeam by engine.lastTeamResult.collectAsState()
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
@@ -129,6 +132,18 @@ fun ChatScreen(
         ) {
             items(state.messages, key = { it.id }) { m ->
                 ChatBubble(m, lang, green, grey)
+            }
+            if (lastTeam != null) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(tr(lang, "টিম কাজ", "Team task"), fontWeight = FontWeight.Bold)
+                            Text(lastTeam!!.finalAnswer, fontSize = 14.sp)
+                            if (lastTeam!!.missing.isNotEmpty()) Text(tr(lang, "বাদ: " + lastTeam!!.missing.joinToString(", "), "Missing: " + lastTeam!!.missing.joinToString(", ")), fontSize = 12.sp)
+                            Text(tr(lang, "এজেন্ট: " + lastTeam!!.agents.joinToString(", ") { it.nameBn }, "Agents: " + lastTeam!!.agents.joinToString(", ") { it.nameBn }), fontSize = 12.sp)
+                        }
+                    }
+                }
             }
             if (state.sessionActive) {
                 item {

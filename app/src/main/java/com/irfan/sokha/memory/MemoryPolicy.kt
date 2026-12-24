@@ -21,6 +21,7 @@ data class MemoryEntry(
     val archived: Boolean = false,
     val history: List<String> = emptyList(),
     val conflict: Boolean = false,
+    val agentId: String = "",
 )
 
 /** Short summary of one past session. At most [MemoryPolicy.MAX_SESSIONS] are kept. */
@@ -210,6 +211,7 @@ object MemoryPolicy {
                     .put("archived", m.archived)
                     .put("history", org.json.JSONArray(m.history))
                     .put("conflict", m.conflict)
+                    .put("agentId", m.agentId)
             )
         }
         return arr.toString()
@@ -241,6 +243,7 @@ object MemoryPolicy {
                         archived = o.optBoolean("archived", false),
                         history = run { val a = o.optJSONArray("history"); val l = mutableListOf<String>(); if (a != null) for (i in 0 until a.length()) l.add(a.optString(i)); l },
                         conflict = o.optBoolean("conflict", false),
+                        agentId = o.optString("agentId", ""),
                     )
                 )
             }
