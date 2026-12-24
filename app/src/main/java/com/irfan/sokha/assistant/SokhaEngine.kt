@@ -899,6 +899,18 @@ class SokhaEngine private constructor(private val app: Application) {
     private fun handleStage7(text: String, gen: Long): Boolean {
         val n = OfflineCommandParser.normalize(text)
         val lower = text.lowercase()
+        // Help list of main commands.
+        if (n.contains("সাহায্য") || n.contains("help") || n.contains("কমান্ড")) {
+            scope.launch {
+                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
+                val reply = tr(
+                    "প্রধান কমান্ড: এজেন্ট তালিকা, টিম, মেমরি ব্যাকআপ, মেইল ড্রাফট করো, ক্যালেন্ডারে যোগ করো, ড্যাশবোর্ড।",
+                    "Main commands: Agent list, Team, Memory backup, Mail draft, Calendar add, Dashboard."
+                )
+                speakThenListen(reply)
+            }
+            return true
+        }
         // Honest limits: impossible on a phone.
         val impossible = listOf(
             "অ্যাপ বানাও", "app বানাও", "build app", "deploy", "windows নিয়ন্ত্রণ", "mac নিয়ন্ত্রণ", "computer control",
@@ -1177,8 +1189,8 @@ class SokhaEngine private constructor(private val app: Application) {
                 val lastTask = taskJournal.list().lastOrNull()
                 val lastStatus = lastTask?.status?.ifBlank { if (lastTask.result.isBlank()) "queued" else "done" } ?: "none"
                 val reply = tr(
-                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}, এজেন্ট ${AgentCatalog.count()}। শেষ কাজ: $lastStatus (${lastTask?.durationMs ?: 0}ms)। সীমা: ফোনে একসাথে 2-3টি এজেন্ট চলে, 1000টি অন কল।",
-                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Limit: phone runs 2-3 agents at once, 1000 on call."
+                    "ড্যাশবোর্ড: দক্ষতা ${skillStore.list().size}, কাজ ${taskJournal.list().size}, মেমরি ${memoryStore.items().size}, টুল ${customToolStore.list().size}, অটোমেশন ${automationStore.list().size}, এজেন্ট ${AgentCatalog.count()}। শেষ কাজ: $lastStatus (${lastTask?.durationMs ?: 0}ms)। ব্যাকগ্রাউন্ড: ${if (prefs.backgroundWorkEnabled) "চালু" else "বন্ধ"}। সীমা: ফোনে একসাথে 2-3টি এজেন্ট চলে, 1000টি অন কল।",
+                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Background: ${if (prefs.backgroundWorkEnabled) "on" else "off"}. Limit: phone runs 2-3 agents at once, 1000 on call."
                 )
                 speakThenListen(reply)
             }
