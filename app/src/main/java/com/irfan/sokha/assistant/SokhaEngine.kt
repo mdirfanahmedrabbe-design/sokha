@@ -870,6 +870,7 @@ class SokhaEngine private constructor(private val app: Application) {
                 val result = agentOrchestrator.run(task, singleAgentName = agentName, sharedContext = "")
                 val missingLine = if (result.missing.isEmpty()) "" else tr("\nবাদ পড়েছে: ${result.missing.joinToString(", ")}", "\nMissing: ${result.missing.joinToString(", ")}")
                 speakThenListen(result.finalAnswer + missingLine)
+                try { clearLargeTaskContext() } catch (e: Exception) { }
             }
             return true
         }
@@ -885,6 +886,7 @@ class SokhaEngine private constructor(private val app: Application) {
                 val result = agentOrchestrator.run(task)
                 val missingLine = if (result.missing.isEmpty()) "" else tr("\nবাদ পড়েছে: ${result.missing.joinToString(", ")}", "\nMissing: ${result.missing.joinToString(", ")}")
                 speakThenListen(result.finalAnswer + missingLine)
+                try { clearLargeTaskContext() } catch (e: Exception) { }
             }
             return true
         }
@@ -1388,6 +1390,7 @@ class SokhaEngine private constructor(private val app: Application) {
         }
         if (gen != generation || !_state.value.sessionActive) return
         speakThenListen(reply)
+        try { clearLargeTaskContext() } catch (e: Exception) { }
     }
 
     private fun offlineNoBrain(): String = tr(
@@ -1548,6 +1551,7 @@ class SokhaEngine private constructor(private val app: Application) {
         } catch (e: Exception) {
             speakThenListen(tr("কাজটি সম্পন্ন করা যায়নি।", "The task could not be completed."))
         }
+        try { clearLargeTaskContext() } catch (e: Exception) { }
     }
 
     private suspend fun runGemini(userText: String, gen: Long, followUp: String? = null) {
@@ -1692,6 +1696,7 @@ class SokhaEngine private constructor(private val app: Application) {
             } catch (e: Exception) { }
         }
         speakThenListen(lastSay)
+        try { clearLargeTaskContext() } catch (e: Exception) { }
     }
 
     // ---------------------------------------------------------------- key manager

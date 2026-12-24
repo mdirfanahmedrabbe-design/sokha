@@ -215,6 +215,7 @@ class AgentOrchestrator(
         val result = TeamResult(task = task, agents = finalAgents, runs = runs, finalAnswer = finalAnswer, missing = missing, durationMs = duration)
         lastResult = result
         try { engine?.setLastTeamResult(result) } catch (e: Exception) { }
+        try { engine?.clearLargeTaskContext() } catch (e: Exception) { }
         return result
     }
 }
