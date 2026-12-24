@@ -25,6 +25,20 @@ class TaskJournal(context: Context) {
     fun list(): List<TaskEntry> = load()
 
     @Synchronized
+    fun queue(asked: String, plan: String = "", nowMs: Long = System.currentTimeMillis()): String {
+        val id = "t" + nowMs.toString(36) + (list().size % 1000)
+        add(TaskEntry(id = id, asked = asked, plan = plan, status = "queued", atMs = nowMs))
+        return id
+    }
+
+    @Synchronized
+    fun markRunning(id: String): Boolean = update(id, status = "running")
+
+    @Synchronized
+    fun complete(id: String, result: String = "", durationMs: Long = 0L, errors: String = "", status: String = "done"): Boolean =
+        update(id, result = result, durationMs = durationMs, errors = errors, status = status)
+
+    @Synchronized
     fun add(entry: TaskEntry) {
         val items = load().toMutableList()
         items.add(entry)

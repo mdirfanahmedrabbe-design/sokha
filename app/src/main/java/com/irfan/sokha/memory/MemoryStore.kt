@@ -176,6 +176,16 @@ class MemoryStore(context: Context) {
     }
 
     @Synchronized
+    fun restore(id: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        ensureLoaded()
+        val idx = itemsCache.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        itemsCache[idx] = itemsCache[idx].copy(archived = false, updatedAtMs = nowMs)
+        persistItems()
+        return true
+    }
+
+    @Synchronized
     fun archive(id: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         ensureLoaded()
         val idx = itemsCache.indexOfFirst { it.id == id }
@@ -223,6 +233,12 @@ class MemoryStore(context: Context) {
             persistSessions()
             true
         } catch (e: Exception) { false }
+    }
+
+    @Synchronized
+    fun clearTaskContext() {
+        // Drop large transient context; keep durable memories.
+        try { sessionsCache.clear() } catch (e: Exception) { }
     }
 
     @Synchronized

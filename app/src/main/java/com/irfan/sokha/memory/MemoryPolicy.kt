@@ -281,4 +281,65 @@ object MemoryPolicy {
         val keys = listOf("otp", "পাসওয়ার্ড", "password", "পিন", "pin", "secret", "token", "cvv", "কার্ড")
         return keys.any { s.contains(it) }
     }
+
+    // ---------------------------------------------------------------- follow-up commands
+
+    sealed class MemoryFollowUp {
+        data class Correct(val id: String, val text: String = "") : MemoryFollowUp()
+        data class Forget(val id: String) : MemoryFollowUp()
+        data class Archive(val id: String) : MemoryFollowUp()
+        data class Restore(val id: String) : MemoryFollowUp()
+        data object Dedupe : MemoryFollowUp()
+        data class Backup(val json: String? = null) : MemoryFollowUp()
+        data class RestoreBackup(val json: String) : MemoryFollowUp()
+        data object Unknown : MemoryFollowUp()
+    }
+
+    fun parseMemoryFollowUp(raw: String): MemoryFollowUp {
+        val text = raw.trim()
+        if (text.isEmpty()) return MemoryFollowUp.Unknown
+        if (text.contains("{") || text.contains("[")) return MemoryFollowUp.RestoreBackup(text)
+        val n = OfflineCommandParser.normalize(text).lowercase()
+        fun restAfter(vararg keys: String): String {
+            for (k in keys) {
+                val idx = n.indexOf(k)
+                if (idx >= 0) return text.substring(idx + k.length).trim()
+            }
+            return text
+        }
+        fun idAndText(rest: String): Pair<String, String> {
+            val parts = rest.trim().split(Regex("\\s+"), limit = 2)
+            return parts.getOrElse(0) { "" } to parts.getOrElse(1) { "" }.trim()
+        }
+        return when {
+            n.contains("সংশোধন") || n.contains("correct") -> {
+                val (id, newText) = idAndText(restAfter("সংশোধন", "correct"))
+                MemoryFollowUp.Correct(id, newText)
+            }
+            n.contains("ভুলে") || n.contains("forget") || n.contains("delete memory") -> {
+                val (id, _) = idAndText(restAfter("ভুলে", "forget", "delete"))
+                MemoryFollowUp.Forget(id)
+            }
+            n.contains("আর্কাইভ") || n.contains("archive") -> {
+                val (id, _) = idAndText(restAfter("আর্কাইভ", "archive"))
+                MemoryFollowUp.Archive(id)
+            }
+            n.contains("রিস্টোর") || n.contains("restore") -> {
+                if (text.contains("{") || text.contains("[")) MemoryFollowUp.RestoreBackup(text)
+                else {
+                    val (id, _) = idAndText(restAfter("রিস্টোর", "restore"))
+                    MemoryFollowUp.Restore(id)
+                }
+            }
+            n.contains("ডুপ্লিকেট") || n.contains("dedupe") || n.contains("merge") || n.contains("মার্জ") -> MemoryFollowUp.Dedupe
+            n.contains("ব্যাকআপ") || n.contains("backup") || n.contains("export") -> {
+                if (text.contains("{") || text.contains("[")) MemoryFollowUp.RestoreBackup(text)
+                else MemoryFollowUp.Backup(text)
+            }
+            else -> MemoryFollowUp.Unknown
+        }
+    }
+
+    fun parseMemoryCommand(raw: String): MemoryFollowUp = parseMemoryFollowUp(raw)
+    fun parseMemoryFollowup(raw: String): MemoryFollowUp = parseMemoryFollowUp(raw)
 }
