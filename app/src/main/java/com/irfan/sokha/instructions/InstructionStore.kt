@@ -97,4 +97,14 @@ class InstructionStore(context: Context) {
         if (removed) persist()
         return removed
     }
+
+    @Synchronized
+    fun clearAll(): Boolean {
+        ensureLoaded()
+        val had = cache.isNotEmpty()
+        cache.clear()
+        try { if (file.exists()) file.delete() } catch (e: Exception) { }
+        changes.value = changes.value + 1
+        return had
+    }
 }
