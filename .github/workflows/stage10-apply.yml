@@ -20,26 +20,8 @@ jobs:
           java-version: '17'
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-      - name: Apply changes
-        run: |
-          python3 .stage10/apply.py && echo "Apply OK"
-          echo "=== DIFF ==="
-          git diff --stat
-          git diff app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt | head -40
-      - name: Compile
+      - name: Baseline compile
         run: ./gradlew :app:compileDebugKotlin --offline --no-daemon
-      - name: Test
-        run: ./gradlew :app:testDebugUnitTest --offline --no-daemon
-      - name: Commit and push
-        if: success()
-        run: |
-          rm -f .github/workflows/stage10-apply.yml
-          rm -rf .stage10
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          git add -A
-          git commit -m "Stage 10b: call clearLargeTaskContext at end of every task flow"
-          git push
       - name: Print failure
         if: failure()
-        run: echo "Build or test failed. Not pushing."
+        run: echo "Baseline compile failed."
