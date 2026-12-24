@@ -8,18 +8,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Reconstruct patch
-        run: |
-          cat .stage9/patch.part* > /tmp/stage9.patch
       - name: Apply patch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git apply /tmp/stage9.patch
+          git apply .stage9/sokhaengine.patch
       - name: Commit changes
         run: |
           git add -A
-          git commit -m "Stage 9: close Stage 7/8 gaps"
+          git commit -m "Stage 9: close Stage 7/8 gaps" || true
           git push
       - name: Cleanup
         run: |
