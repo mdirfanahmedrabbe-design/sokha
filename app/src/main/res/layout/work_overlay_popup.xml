@@ -20,6 +20,13 @@
             android:layout_height="48dp"
             android:src="@drawable/ic_sokha_avatar" />
 
+        <TextureView
+            android:id="@+id/camera_preview"
+            android:layout_width="80dp"
+            android:layout_height="60dp"
+            android:layout_marginStart="8dp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/step_line"
             android:layout_width="0dp"
@@ -37,6 +44,15 @@
         android:layout_marginTop="4dp"
         android:textSize="12sp"
         android:textColor="#666666" />
+
+    <TextView
+        android:id="@+id/status_line"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textSize="12sp"
+        android:textColor="#1565C0"
+        android:text="চলছে" />
 
     <EditText
         android:id="@+id/mini_input"
