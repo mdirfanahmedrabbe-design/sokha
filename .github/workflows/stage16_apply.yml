@@ -1,0 +1,19 @@
+name: stage16_apply
+on:
+  workflow_dispatch:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Restore SettingsScreen and apply patch
+        run: |
+          git config user.name "Sokha Bot"
+          git config user.email "bot@sokha.local"
+          git checkout c5c4104 -- app/src/main/java/com/irfan/sokha/ui/SettingsScreen.kt
+          git apply .stage16/combined.patch
+          git add -A
+          git commit -m "Stage 16: apply combined patch (SettingsScreen + SokhaEngine)"
+          git push
