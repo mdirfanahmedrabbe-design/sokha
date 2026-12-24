@@ -1,0 +1,60 @@
+eakThenListen(tr("মোট ${AgentCatalog.count()} এজেন্ট। প্রথম 20:\n$list", "Total ${AgentCatalog.count()} agents. First 20:\n$list"))
++            }
++            return true
++        }
++        // Agent search.
++        if (n.contains("এজেন্ট খোঁজ") || n.contains("agent search") || n.contains("agent find")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val q = text.substringAfter("খোঁজ").trim().ifBlank { text.substringAfter("search").trim() }.ifBlank { text }
++                val res = AgentCatalog.search(q).take(10)
++                val reply = if (res.isEmpty()) tr("কিছু পাইনি।", "Nothing found.")
++                else tr("পাওয়া গেছে: " + res.joinToString(", ") { it.nameBn }, "Found: " + res.joinToString(", ") { it.nameBn })
++                speakThenListen(reply)
++            }
++            return true
++        }
++        // Disable / enable agent.
++        if (n.contains("এজেন্ট বন্ধ") || n.contains("agent disable") || n.contains("agent off")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val name = text.substringAfter("বন্ধ").trim().ifBlank { text.substringAfter("disable").trim() }
++                val ok = AgentCatalog.setEnabled(name, false)
++                speakThenListen(if (ok) tr("বন্ধ করা হয়েছে: $name", "Disabled: $name") else tr("পাওয়া যায়নি: $name", "Not found: $name"))
++            }
++            return true
++        }
++        if (n.contains("এজেন্ট চালু") || n.contains("agent enable") || n.contains("agent on")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val name = text.substringAfter("চালু").trim().ifBlank { text.substringAfter("enable").trim() }
++                val ok = AgentCatalog.setEnabled(name, true)
++                speakThenListen(if (ok) tr("চালু করা হয়েছে: $name", "Enabled: $name") else tr("পাওয়া যায়নি: $name", "Not found: $name"))
++            }
++            return true
++        }
++        // Last team members.
++        if (n.contains("শেষ কাজে কে কে ছিল") || n.contains("last team") || n.contains("who worked")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val r = _lastTeamResult.value
++                val reply = r?.let { tr("শেষ কাজে ছিল: " + it.agents.joinToString(", ") { a -> a.nameBn }, "Last team: " + it.agents.joinToString(", ") { a -> a.nameBn }) }
++                    ?: tr("এখনো কোনো টিম কাজ নেই।", "No team task yet.")
++                speakThenListen(reply)
++            }
++            return true
++        }
++        // Single agent mode: "শুধু <name> <task>"
++        if (n.contains("শুধু") || n.lowercase().contains("only ")) {
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val after = text.substringAfter("শুধু").trim().ifBlank { text.substringAfter("only").trim() }
++                val parts = after.split(Regex("\\s+"), limit = 2)
++                val agentName = parts.getOrElse(0) { "" }
++                val task = parts.getOrElse(1) { "" }.trim()
++                if (task.isBlank()) {
++                    speakThenListen(tr("কাজ বলুন।", "Say the task."))
++                    return@launch
++                }
++                val result = agentOrchestrator.run(task, singleAgentName = agentName, sharedContext = "")
++                val missingLine = if (result.missing.isEmpty()) "" else tr("\nবাদ পড�
