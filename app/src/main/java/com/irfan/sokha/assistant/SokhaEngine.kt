@@ -27,6 +27,8 @@ import com.irfan.sokha.memory.MemoryStore
 import com.irfan.sokha.macro.MacroStore
 import com.irfan.sokha.skill.SkillStore
 import com.irfan.sokha.task.TaskJournal
+import com.irfan.sokha.task.UnknownTaskPipeline
+import com.irfan.sokha.task.GeminiUnknownTaskGateway
 import com.irfan.sokha.audit.AuditLog
 import com.irfan.sokha.worker.WorkScheduler
 import com.irfan.sokha.decision.DecisionStore
@@ -118,6 +120,7 @@ class SokhaEngine private constructor(private val app: Application) {
 
     // Lazy on-device stores: small JSON files, loaded only when a feature is used.
     val memoryStore by lazy { MemoryStore(app) }
+    val unknownTaskPipeline by lazy { UnknownTaskPipeline(GeminiUnknownTaskGateway(prefs), taskJournal, auditLog, memoryStore) }
     val instructionStore by lazy { InstructionStore(app) }
     val scheduleStore by lazy { ScheduleStore(app) }
     val appTriggerStore by lazy { AppTriggerStore(app) }
@@ -623,7 +626,7 @@ class SokhaEngine private constructor(private val app: Application) {
         if (cmd !is OfflineCommand.Unknown) {
             scope.launch { runOffline(cmd, gen) }
         } else {
-            scope.launch { runGemini(text, gen) }
+            scope.launch { runUnknownTask(text, gen) }
         }
     }
 
@@ -1516,6 +1519,34 @@ class SokhaEngine private constructor(private val app: Application) {
             "flashlight" -> device.flashlight(a.optBoolean("on", true))
             "volume" -> device.volume(a.optString("direction", "up"))
             else -> { /* ask_user, stop, read_screen: no device action */ }
+        }
+    }
+
+    private suspend fun runUnknownTask(userText: String, gen: Long) {
+        if (gen != generation || !_state.value.sessionActive) return
+        _state.update { it.copy(phase = Phase.THINKING, partial = "", thinking = true, planText = "") }
+        val text = userText.trim()
+        if (text.isEmpty()) {
+            speakThenListen(tr("কাজ বলুন।", "Say the task."))
+            return
+        }
+        if (!prefs.hasUsableKey()) {
+            speakThenListen(tr("এই কাজের জন্য জেমিনি কী দরকার। ‘কী’ ট্যাবে বিনামূল্যের কী যোগ করুন।", "This task needs a Gemini key. Add a free key in the Keys tab."))
+            return
+        }
+        // Ask one short Bengali question when the request is unclear.
+        if (text.length < 4) {
+            speakThenListen(tr("আরও স্পষ্ট করে বলুন।", "Please say it more clearly."))
+            return
+        }
+        try {
+            val result = unknownTaskPipeline.run(text)
+            if (gen != generation || !_state.value.sessionActive) return
+            _state.update { it.copy(planText = "", thinking = false) }
+            val reply = result.finalAnswer
+            speakThenListen(reply.ifBlank { tr("কোনো টুল চলেনি, তাই কাজ সম্পন্ন হয়নি।", "No tool ran, so the task did not finish.") })
+        } catch (e: Exception) {
+            speakThenListen(tr("কাজটি সম্পন্ন করা যায়নি।", "The task could not be completed."))
         }
     }
 
