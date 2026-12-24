@@ -67,6 +67,13 @@ class SokhaPrefs(context: Context) {
             bump()
         }
 
+    var backgroundWorkEnabled: Boolean
+        get() = sp.getBoolean(KEY_BG_WORK, true)
+        set(value) {
+            sp.edit().putBoolean(KEY_BG_WORK, value).apply()
+            bump()
+        }
+
     var onboardingDone: Boolean
         get() = sp.getBoolean(KEY_ONBOARDING, false)
         set(value) {
@@ -109,6 +116,7 @@ class SokhaPrefs(context: Context) {
         private const val KEY_SESSION_MIN = "session_minutes"
         private const val KEY_SCREENSHOT = "screenshot_enabled"
         private const val KEY_TTS = "tts_enabled"
+        private const val KEY_BG_WORK = "background_work_enabled"
         private const val KEY_LIGHT = "light_mode"
         private const val KEY_ONBOARDING = "onboarding_done"
         private const val KEY_KEYS = "gemini_keys"

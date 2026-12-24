@@ -8,7 +8,8 @@ class SokhaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // Build the engine early on the main thread so TTS and speech callbacks stay on main.
-        SokhaEngine.get(this)
+        val engine = SokhaEngine.get(this)
+        try { engine.scheduleBackgroundWork(engine.prefs.backgroundWorkEnabled) } catch (e: Exception) { }
     }
 
     /** App-level memory policy: drop caches when Android asks for memory. */
