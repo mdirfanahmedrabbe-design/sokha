@@ -86,6 +86,11 @@ class WakeWordService : Service() {
             val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             bm.isCharging
         } catch (e: Exception) { false }
+        val level = try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        } catch (e: Exception) { 100 }
+        if (com.irfan.sokha.battery.BatteryCarePolicy.shouldPauseHeavyWork(level, charging)) return false
         return appInForeground || charging
     }
 
@@ -126,7 +131,6 @@ class WakeWordService : Service() {
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 val text = matches.firstOrNull().orEmpty()
                 if (WakeWordPolicy.isWakePhrase(text)) {
-                    // short acknowledgement; open chat by launching main activity
                     try {
                         val i = Intent(this@WakeWordService, com.irfan.sokha.MainActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
