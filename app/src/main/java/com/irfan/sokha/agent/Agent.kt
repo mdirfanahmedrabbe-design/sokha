@@ -162,6 +162,7 @@ object AgentCatalog {
         val chosen = if (scored.any { it.first > 0 }) scored.filter { it.first > 0 }.take(max.coerceIn(2, 5)) else scored.take(max.coerceIn(2, 5))
         return chosen.map { it.second }.ifEmpty { candidates.take(2) }
     }
+}
 
 
 class AgentOrchestrator(
