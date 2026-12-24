@@ -9,8 +9,8 @@ new1 = '''                    "ড্যাশবোর্ড: দক্ষত�
 assert old1 in src, "old1 not found"
 src = src.replace(old1, new1)
 
-old1b = '''                     "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Limit: phone runs 2-3 agents at once, 1000 on call."'''
-new1b = '''                     "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Background: ${if (prefs.backgroundWorkEnabled) "on" else "off"}. Limit: phone runs 2-3 agents at once, 1000 on call."'''
+old1b = '''                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Limit: phone runs 2-3 agents at once, 1000 on call."'''
+new1b = '''                    "Dashboard: skills ${skillStore.list().size}, tasks ${taskJournal.list().size}, memories ${memoryStore.items().size}, tools ${customToolStore.list().size}, automations ${automationStore.list().size}, agents ${AgentCatalog.count()}. Last task: $lastStatus (${lastTask?.durationMs ?: 0}ms). Background: ${if (prefs.backgroundWorkEnabled) "on" else "off"}. Limit: phone runs 2-3 agents at once, 1000 on call."'''
 assert old1b in src, "old1b not found"
 src = src.replace(old1b, new1b)
 
