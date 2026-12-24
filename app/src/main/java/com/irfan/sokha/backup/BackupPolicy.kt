@@ -23,12 +23,12 @@ object BackupPolicy {
         val version: Int = FORMAT_VERSION,
         val accountId: String = "local",
         val createdAtMs: Long = 0L,
-        val memories: String = "[]",
+        val memories: String = "[]",   // JSON array string (MemoryPolicy.memoriesToJson)
         val sessions: String = "[]",
-        val instructions: String = "[]",
+        val instructions: String = "[]", // StandingRule list JSON
         val settings: Settings = Settings(),
         val agentEnabled: List<String> = emptyList(),
-        val schedules: String = "[]",
+        val schedules: String = "[]",  // ScheduleCodec JSON
     )
 
     fun toJson(data: BackupData): String {
