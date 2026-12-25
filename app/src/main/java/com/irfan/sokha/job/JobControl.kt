@@ -6,6 +6,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/**
+ * Single shared control surface for a running autonomous job.
+ * The step loop in SokhaEngine reads this between steps.
+ */
 object JobControl {
     data class State(
         val paused: Boolean = false,
@@ -20,7 +24,9 @@ object JobControl {
     val state: StateFlow<State> = _state.asStateFlow()
 
     fun reset() { _state.value = State(active = true) }
+
     fun end() { _state.value = State(active = false) }
+
     fun pause() { _state.update { it.copy(paused = true) } }
     fun resume() { _state.update { it.copy(paused = false, handedOver = false) } }
     fun stop() { _state.update { it.copy(stopped = true, paused = false) } }

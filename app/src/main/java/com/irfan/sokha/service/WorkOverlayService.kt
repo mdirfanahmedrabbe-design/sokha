@@ -101,6 +101,7 @@ class WorkOverlayService : Service() {
             val avatar = view.findViewById<ImageView>(R.id.avatar)
             avatar.visibility = if (prefs.popupAvatarEnabled) View.VISIBLE else View.GONE
 
+            // Button wiring
             val pauseResumeBtn = view.findViewById<Button>(R.id.btn_pause_resume)
             pauseResumeBtn.setOnClickListener {
                 val jc = com.irfan.sokha.job.JobControl
@@ -141,6 +142,7 @@ class WorkOverlayService : Service() {
                 emergencyStop()
             }
 
+            // Command box
             val cmdBox = view.findViewById<EditText>(R.id.mini_input)
             cmdBox.setOnEditorActionListener { _, _, _ ->
                 val text = cmdBox.text.toString().trim()
@@ -151,6 +153,7 @@ class WorkOverlayService : Service() {
                 true
             }
 
+            // Camera preview (optional)
             val camView = view.findViewById<android.view.TextureView>(R.id.camera_preview)
             if (prefs.cameraEnabled && camView != null) {
                 camView.visibility = View.VISIBLE

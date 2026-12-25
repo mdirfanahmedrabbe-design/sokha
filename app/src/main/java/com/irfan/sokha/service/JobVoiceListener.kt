@@ -10,6 +10,10 @@ import android.speech.SpeechRecognizer
 import com.irfan.sokha.assistant.SokhaEngine
 import com.irfan.sokha.job.JobControl
 
+/**
+ * Listens for voice commands while a job is running. Only one recognizer is used
+ * at a time: WakeWordService must be paused while this is active.
+ */
 object JobVoiceListener {
     @Volatile var active: Boolean = false
         private set
@@ -24,6 +28,7 @@ object JobVoiceListener {
         active = true
         listening = true
         appContext = context.applicationContext
+        // Pause wake word listener by stopping its service loop flag
         WakeWordService.jobMode = true
         handler.post { listenOnce() }
     }
@@ -94,13 +99,18 @@ object JobVoiceListener {
             n.contains("পরেরটা") || n.contains("next") -> {
                 jc.dropCurrentStep()
             }
-            n.contains("হ্যাঁ") || n.contains("yes") -> { }
-            n.contains("না") || n.contains("no") -> { }
+            n.contains("হ্যাঁ") || n.contains("yes") -> {
+                // confirm pending
+            }
+            n.contains("না") || n.contains("no") -> {
+                // cancel pending
+            }
             n.contains("বন্ধ করো") || n.contains("stop") -> {
                 jc.stop()
                 speak("থামিয়ে দিলাম")
             }
             else -> {
+                // Free-form: route to SokhaEngine command handler
                 try {
                     val ctx = appContext ?: return
                     SokhaEngine.get(ctx).handleTextFromPopup(text)

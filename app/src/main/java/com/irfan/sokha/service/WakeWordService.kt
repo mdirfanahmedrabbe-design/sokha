@@ -89,6 +89,7 @@ class WakeWordService : Service() {
             val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             bm.isCharging
         } catch (e: Exception) { false }
+        // Battery care: pause heavy work (wake word listening) when battery is low.
         val level = try {
             val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -99,7 +100,7 @@ class WakeWordService : Service() {
 
     private fun startListeningLoop() {
         if (listening) return
-        listening = true
+        listening = false
         handler.post { listenOnce() }
     }
 
@@ -134,6 +135,7 @@ class WakeWordService : Service() {
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 val text = matches.firstOrNull().orEmpty()
                 if (WakeWordPolicy.isWakePhrase(text)) {
+                    // short acknowledgement; open chat by launching main activity
                     try {
                         val i = Intent(this@WakeWordService, com.irfan.sokha.MainActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
