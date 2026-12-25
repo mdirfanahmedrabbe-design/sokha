@@ -98,6 +98,39 @@ object GeminiClient {
         HttpResult(raw.code, raw.body, raw.retryAfter?.let { KeyRotation.retryAfterMs(it) })
     }
 
+    /** Fetches the live model list for [apiKey], keeping only models that support generateContent,
+     *  ordered with cheap/flash-lite models first. */
+    suspend fun listModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
+        try {
+            val raw = getJson("$BASE/models?pageSize=1000", apiKey, 20_000)
+            if (raw.code !in 200..299) return@withContext emptyList()
+            val root = org.json.JSONObject(raw.body)
+            val arr = root.optJSONArray("models") ?: return@withContext emptyList()
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").removePrefix("models/").trim()
+                if (name.isBlank()) continue
+                val methods = o.optJSONArray("supportedGenerationMethods")
+                val supports = if (methods == null) true else (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                if (!supports) continue
+                out.add(name)
+            }
+            out.sortedWith(compareBy<String>({ modelRank(it) }, { it }))
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun modelRank(name: String): Int {
+        val n = name.lowercase()
+        return when {
+            n.contains("lite") -> 0
+            n.contains("flash") -> 1
+            else -> 2
+        }
+    }
+
     /** Cheap validity check for the key manager: lists one model. 200 = key works. */
     suspend fun testKey(apiKey: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         try {
