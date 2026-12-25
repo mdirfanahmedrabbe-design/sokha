@@ -1,379 +1,342 @@
 package com.irfan.sokha.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.irfan.sokha.R
-import com.irfan.sokha.assistant.AgentLoopPolicy
-import com.irfan.sokha.assistant.AssistantUiState
+import androidx.compose.runtime.collectAsState
+import com.irfan.sokha.agent.TeamResult
 import com.irfan.sokha.assistant.ChatMessage
-import com.irfan.sokha.assistant.OfflineCommandParser
 import com.irfan.sokha.assistant.Phase
 import com.irfan.sokha.assistant.Role
 import com.irfan.sokha.assistant.SokhaEngine
-import com.irfan.sokha.data.SokhaPrefs
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
-fun HomeScreen(
+fun ChatScreen(
     engine: SokhaEngine,
-    state: AssistantUiState,
-    prefs: SokhaPrefs,
+    state: com.irfan.sokha.assistant.AssistantUiState,
+    prefs: com.irfan.sokha.data.SokhaPrefs,
     lang: String,
     resumeTick: Int,
     onStartRequested: () -> Unit,
     onOpenOnboarding: () -> Unit,
+    onNavigate: (String) -> Unit,
 ) {
-    val accessibilityOn = remember(resumeTick) { isAccessibilityOn() }
+    val green = Color(0xFFDCEFD8)
+    val grey = Color(0xFFECECEC)
+    var input by remember { mutableStateOf("") }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var wasListening by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val lastTeam by engine.lastTeamResult.collectAsState()
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
-            try { listState.animateScrollToItem(state.messages.size - 1) } catch (e: Exception) { }
+            listState.animateScrollToItem(state.messages.lastIndex)
+        }
+    }
+    LaunchedEffect(state.partial) {
+        if (state.phase == Phase.LISTENING && state.partial.isNotBlank()) input = state.partial
+    }
+    LaunchedEffect(state.phase) {
+        if (state.phase == Phase.LISTENING) wasListening = true
+        if (state.phase == Phase.IDLE && wasListening) {
+            wasListening = false
+            input = ""
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = tr(lang, "সখা", "Sokha"),
-                color = MaterialTheme.colorScheme.primary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.width(10.dp))
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(50)) {
-                Text(
-                    text = engine.modeLabel(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { prefs.language = if (lang == "bn") "en" else "bn" }) {
-                Text(if (lang == "bn") "English" else "বাংলা")
-            }
-        }
-
-        if (!accessibilityOn) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-            ) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = tr(lang, "‘সখা কন্ট্রোলস’ অ্যাক্সেসিবিলিটি সার্ভিস বন্ধ আছে। স্ক্রিন পড়া ও নিয়ন্ত্রণ কাজ করবে না।", "‘Sokha Controls’ accessibility service is off. Screen reading and control will not work."),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onOpenOnboarding) { Text(tr(lang, "চালু করুন", "Turn on")) }
-                }
-            }
-        }
-
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (state.messages.isEmpty()) {
-                Column(
-                    Modifier.fillMaxSize().padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = tr(
-                            lang,
-                            "মাইক বোতামে ট্যাপ করুন, তারপর বাংলা বা ইংরেজিতে বলুন।\n\nযেমন: “ইউটিউব খোলো”, “নিচে স্ক্রল করো”, “কয়টা বাজে”, “সেটিংস এ ক্লিক করো”।",
-                            "Tap the mic button, then speak in Bengali or English.\n\nFor example: “Open YouTube”, “Scroll down”, “What time is it”, “Tap Settings”."
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 10.dp),
-                ) {
-                    items(state.messages, key = { it.id }) { m -> MessageBubble(m) }
-                }
-            }
-        }
-
-        Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.partial.isNotBlank()) {
-                Text(
-                    text = "“${state.partial}”",
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(Icons.Filled.Menu, contentDescription = null)
+            }
+            Text(
+                text = "সখা",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            if (!state.sessionActive) {
+                TextButton(onClick = { engine.startSession(null); onStartRequested() }) {
+                    Text(tr(lang, "শুরু", "Start"))
+                }
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                listOf(
+                    "memory" to tr(lang, "মেমরি", "Memory"),
+                    "instructions" to tr(lang, "নির্দেশনা", "Rules"),
+                    "schedule" to tr(lang, "সময়সূচি", "Schedule"),
+                    "apps" to tr(lang, "অ্যাপ", "Apps"),
+                    "vault" to tr(lang, "ভল্ট", "Vault"),
+                    "app_permissions" to tr(lang, "অ্যাপ অনুমতি", "App permissions"),
+                    "keys" to tr(lang, "কী", "Keys"),
+                    "settings" to tr(lang, "সেটিংস", "Settings"),
+                    "help" to tr(lang, "সাহায্য", "Help"),
+                ).forEach { (key, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { menuExpanded = false; onNavigate(key) })
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (state.messages.isEmpty()) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = tr(lang, "স্বাগতম! আমি সখা।", "Welcome! I am Sokha."),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = tr(lang, "মাইক বোতামে ট্যাপ করে বলুন, বা নিচে লিখুন।", "Tap the mic button to speak, or type below."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("🔊", fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = tr(lang, "শুনছি — বাংলা বা ইংরেজিতে বলুন", "Listening — speak in Bengali or English"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+            }
+            items(state.messages, key = { it.id }) { m ->
+                ChatBubble(m, lang, green, grey)
+            }
+            if (lastTeam != null) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(tr(lang, "টিম কাজ", "Team task"), fontWeight = FontWeight.Bold)
+                            Text(lastTeam!!.finalAnswer, fontSize = 14.sp)
+                            if (lastTeam!!.missing.isNotEmpty()) Text(tr(lang, "বাদ: " + lastTeam!!.missing.joinToString(", "), "Missing: " + lastTeam!!.missing.joinToString(", ")), fontSize = 12.sp)
+                            Text(tr(lang, "এজেন্ট: " + lastTeam!!.agents.joinToString(", ") { it.nameBn }, "Agents: " + lastTeam!!.agents.joinToString(", ") { it.nameBn }), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            if (state.sessionActive) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.weight(1f)) {
+                            TextButton(onClick = { engine.runExternalCommand("ভিডিও কাটো") }) { Text(tr(lang, "ভিডিও এডিট", "Video edit")) }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.weight(1f)) {
+                            TextButton(onClick = { engine.runExternalCommand("ম্যাক্রো তালিকা") }) { Text(tr(lang, "ম্যাক্রো তালিকা", "Macro list")) }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.weight(1f)) {
+                            TextButton(onClick = { engine.runExternalCommand("কল") }) { Text(tr(lang, "কল", "Call")) }
+                        }
+                    }
+                }
+            }
+            if (state.thinking) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(tr(lang, "ভাবছি…", "Thinking…"), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            if (state.planText.isNotBlank()) {
+                                var expanded by remember { mutableStateOf(false) }
+                                Text(
+                                    text = if (expanded) state.planText else state.planText.take(80) + if (state.planText.length > 80) "…" else "",
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.clickable { expanded = !expanded }.padding(top = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.step > 0) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Text(
+                            text = tr(lang, "ধাপ ${state.step}/${state.stepTotal}", "Step ${state.step}/${state.stepTotal}"),
+                            modifier = Modifier.padding(10.dp),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            if (state.videoProgress.isNotBlank()) {
+                item {
+                    Text(
+                        text = state.videoProgress,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
             }
             if (state.pendingConfirm != null) {
-                ConfirmCard(
-                    prompt = state.pendingConfirm.prompt,
-                    lang = lang,
-                    onYes = { engine.confirmPending(true) },
-                    onNo = { engine.confirmPending(false) },
-                )
-            }
-            if (state.sessionActive && state.phase == Phase.THINKING && state.step > 0) {
-                Text(
-                    text = AgentLoopPolicy.progressLabel(state.step, lang),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            Text(
-                text = statusText(state, lang),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-            MicButton(
-                listening = state.phase == Phase.LISTENING,
-                active = state.sessionActive,
-                lang = lang,
-                onClick = {
-                    if (!state.sessionActive) onStartRequested() else engine.toggleMic()
-                },
-            )
-            Spacer(Modifier.height(10.dp))
-            if (state.sessionActive) {
-                val remaining = ((state.sessionEndsAtMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-                val mm = OfflineCommandParser.toBengaliDigits((remaining / 60).toString().padStart(2, '0')).let { if (lang == "en") (remaining / 60).toString().padStart(2, '0') else it }
-                val ss = OfflineCommandParser.toBengaliDigits((remaining % 60).toString().padStart(2, '0')).let { if (lang == "en") (remaining % 60).toString().padStart(2, '0') else it }
-                Text(
-                    text = tr(lang, "বাকি সময়: $mm:$ss", "Time left: $mm:$ss"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = { engine.stopSession(engine.tr("ব্যবহারকারী সেশন বন্ধ করেছেন।", "Session stopped by the user.")) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                        shape = RoundedCornerShape(50),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_stop), contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(tr(lang, "STOP — বন্ধ করুন", "STOP"))
-                    }
-                    OutlinedButton(onClick = { engine.extendSession(5) }, shape = RoundedCornerShape(50)) {
-                        Text(tr(lang, "+৫ মিনিট", "+5 min"))
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(state.pendingConfirm!!.prompt, fontSize = 13.sp)
+                            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { engine.confirmPending(true) }) { Text(tr(lang, "হ্যাঁ", "Yes")) }
+                                TextButton(onClick = { engine.confirmPending(false) }) { Text(tr(lang, "না", "No")) }
+                            }
+                        }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = tr(lang, "সেশন ${prefs.sessionMinutes} মিনিট পর নিজে থেকেই বন্ধ হবে।", "The session stops by itself after ${prefs.sessionMinutes} minutes."),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp,
-                )
-            } else {
-                Text(
-                    text = tr(lang, "ট্যাপ করুন এবং বাংলা বা ইংরেজিতে বলুন", "Tap and speak in Bengali or English"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                )
             }
         }
-    }
-}
 
-private fun statusText(state: AssistantUiState, lang: String): String = when {
-    !state.sessionActive -> tr(lang, "ব্যবহার করতে মাইক বোতামে ট্যাপ করুন", "Tap the mic button to use Sokha")
-    state.phase == Phase.LISTENING -> tr(lang, "শুনছি… কথা বলুন", "Listening… speak now")
-    state.phase == Phase.THINKING -> tr(lang, "ভাবছি…", "Thinking…")
-    state.phase == Phase.SPEAKING -> tr(lang, "বলছি…", "Speaking…")
-    state.pendingConfirm != null -> tr(lang, "নিশ্চিতকরণের অপেক্ষায়", "Waiting for your confirmation")
-    else -> tr(lang, "শুনছি… কথা বলুন", "Listening… speak now")
-}
-
-@Composable
-private fun ConfirmCard(prompt: String, lang: String, onYes: () -> Unit, onNo: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(prompt, color = MaterialTheme.colorScheme.onSecondaryContainer, fontSize = 14.sp, lineHeight = 20.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onYes, shape = RoundedCornerShape(50)) { Text(tr(lang, "হ্যাঁ, করুন", "Yes, do it")) }
-                OutlinedButton(onClick = onNo, shape = RoundedCornerShape(50)) { Text(tr(lang, "না, বাতিল", "No, cancel")) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MessageBubble(m: ChatMessage) {
-    when (m.role) {
-        Role.SYSTEM -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(
-                text = m.text,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-            )
-        }
-        Role.USER -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
-                modifier = Modifier.widthIn(max = 300.dp),
-            ) {
-                Text(
-                    text = m.text,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-                if (m.detail.isNotBlank()) {
-                    Text(
-                        text = m.detail,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp),
-                    )
-                }
-            }
-        }
-        Role.SOKHA -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
-                modifier = Modifier.widthIn(max = 320.dp),
-            ) {
-                Text(
-                    text = m.text,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-                if (m.detail.isNotBlank()) {
-                    Text(
-                        text = m.detail,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MicButton(listening: Boolean, active: Boolean, lang: String, onClick: () -> Unit) {
-    val transition = rememberInfiniteTransition(label = "micPulse")
-    val pulse by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(animation = tween(850), repeatMode = RepeatMode.Reverse),
-        label = "micPulseScale",
-    )
-    val ringColor = MaterialTheme.colorScheme.primary
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(150.dp)) {
-        if (listening) {
-            Box(
-                Modifier
-                    .size(118.dp)
-                    .graphicsLayer {
-                        scaleX = pulse
-                        scaleY = pulse
-                        alpha = 0.35f
-                    }
-                    .clip(CircleShape)
-                    .background(ringColor)
-            )
-        }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(118.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        if (active) listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-                        else listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
-                    )
-                )
-                .clickable(onClick = onClick)
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_mic),
-                contentDescription = tr(lang, if (active) "মাইক বন্ধ বা চালু করুন" else "সখা শুরু করুন", if (active) "Pause or resume the mic" else "Start Sokha"),
-                tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(54.dp),
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(tr(lang, "লিখুন বা বলুন…", "Type or speak…")) },
+                singleLine = false,
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
             )
+            IconButton(onClick = {
+                if (!state.sessionActive) {
+                    engine.setStartupCommand(null)
+                    engine.startSession(null)
+                }
+                engine.toggleMic()
+            }) {
+                Text("🎤")
+            }
+            IconButton(onClick = {
+                val t = input.trim()
+                if (t.isEmpty()) return@IconButton
+                input = ""
+                if (engine.isBusy()) {
+                    val low = t.lowercase()
+                    if (low.contains("থামাও") || low.contains("stop") || low.contains("বাতিল") || low.contains("cancel") || low.contains("দ্রুত") || low.contains("fast")) {
+                        engine.handleJobControlCommand(t)
+                    } else {
+                        engine.queueCommand(t)
+                    }
+                } else if (!state.sessionActive) {
+                    engine.setStartupCommand(t)
+                    engine.startSession(null)
+                } else {
+                    engine.runExternalCommand(t)
+                }
+            }) {
+                Icon(Icons.Filled.Send, contentDescription = null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatBubble(m: ChatMessage, lang: String, green: Color, grey: Color) {
+    val isUser = m.role == Role.USER
+    val isSokha = m.role == Role.SOKHA
+    val align = if (isUser) Arrangement.End else Arrangement.Start
+    val bubbleColor = when {
+        isUser -> MaterialTheme.colorScheme.primaryContainer
+        isSokha -> MaterialTheme.colorScheme.surfaceVariant
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val time = remember(m.timestampMs) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(m.timestampMs))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = align) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = bubbleColor),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(0.82f),
+        ) {
+            Column(Modifier.padding(10.dp)) {
+                Text(
+                    text = m.text,
+                    fontSize = 14.sp,
+                    color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                )
+                if (m.detail.isNotBlank()) {
+                    var expanded by remember { mutableStateOf(false) }
+                    Text(
+                        text = if (expanded) m.detail else m.detail.take(60) + if (m.detail.length > 60) "…" else "",
+                        fontSize = 11.sp,
+                        color = Color.Gray,
+                        modifier = Modifier.clickable { expanded = !expanded }.padding(top = 4.dp),
+                    )
+                }
+                Text(text = time, fontSize = 10.sp, color = Color.Gray, modifier = Modifier.align(Alignment.End))
+            }
         }
     }
 }
