@@ -295,6 +295,14 @@ private fun MessageBubble(m: ChatMessage) {
                     lineHeight = 21.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
+                if (m.detail.isNotBlank()) {
+                    Text(
+                        text = m.detail,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp),
+                    )
+                }
             }
         }
         Role.SOKHA -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
@@ -310,6 +318,14 @@ private fun MessageBubble(m: ChatMessage) {
                     lineHeight = 21.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
+                if (m.detail.isNotBlank()) {
+                    Text(
+                        text = m.detail,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp),
+                    )
+                }
             }
         }
     }
