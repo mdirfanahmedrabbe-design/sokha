@@ -121,10 +121,8 @@ class SokhaPrefs(context: Context) {
     private fun bump() { changes.value = changes.value + 1 }
 
     companion object {
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_MODEL = "gemini-2.0-flash"
         val MODELS = listOf(
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
             "gemini-2.0-flash",
             "gemini-2.0-flash-lite",
         )
