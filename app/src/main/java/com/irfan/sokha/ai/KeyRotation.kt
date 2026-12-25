@@ -13,6 +13,10 @@ data class ApiKey(
     val cooldownUntilMs: Long = 0L,
     /** unknown | ok | rate_limited | invalid */
     val status: String = "unknown",
+    /** Ordered live model names that support generateContent; cheap/flash-lite first. */
+    val models: List<String> = emptyList(),
+    /** Currently chosen model; first of [models] if blank. */
+    val model: String = "",
 )
 
 /**
@@ -78,9 +82,13 @@ object KeyRotation {
         return (secs * 1000L).coerceIn(MIN_COOLDOWN_MS, MAX_COOLDOWN_MS)
     }
 
+    fun chosenModel(k: ApiKey): String = k.model.ifBlank { k.models.firstOrNull().orEmpty() }
+
     fun toJson(keys: List<ApiKey>): String {
         val arr = JSONArray()
         for (k in keys) {
+            val modelsArr = JSONArray()
+            for (m in k.models) modelsArr.put(m)
             arr.put(
                 JSONObject()
                     .put("id", k.id)
@@ -89,6 +97,8 @@ object KeyRotation {
                     .put("enabled", k.enabled)
                     .put("cooldownUntilMs", k.cooldownUntilMs)
                     .put("status", k.status)
+                    .put("models", modelsArr)
+                    .put("model", k.model)
             )
         }
         return arr.toString()
@@ -103,6 +113,12 @@ object KeyRotation {
                 val o = arr.optJSONObject(i) ?: continue
                 val key = o.optString("key", "").trim()
                 if (key.isBlank()) continue
+                val modelsArr = o.optJSONArray("models")
+                val models = mutableListOf<String>()
+                if (modelsArr != null) for (j in 0 until modelsArr.length()) {
+                    val m = modelsArr.optString(j, "").trim()
+                    if (m.isNotBlank()) models.add(m)
+                }
                 out.add(
                     ApiKey(
                         id = o.optString("id", "k$i"),
@@ -111,6 +127,8 @@ object KeyRotation {
                         enabled = o.optBoolean("enabled", true),
                         cooldownUntilMs = o.optLong("cooldownUntilMs", 0L),
                         status = o.optString("status", "unknown"),
+                        models = models,
+                        model = o.optString("model", ""),
                     )
                 )
             }
