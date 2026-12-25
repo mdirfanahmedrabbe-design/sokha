@@ -19,6 +19,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Apply SokhaEngine patch
+        run: |
+          set -e
+          if [ -f sokha_engine.patch ]; then
+            patch -p1 < sokha_engine.patch
+          fi
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
