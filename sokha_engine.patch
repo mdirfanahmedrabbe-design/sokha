@@ -1,0 +1,329 @@
+diff --git a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+index 4d95472..3b4f895 100644
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -85,8 +85,9 @@ import java.util.Calendar
+ enum class Phase { IDLE, LISTENING, THINKING, SPEAKING, CONFIRMING }
+ enum class Role { USER, SOKHA, SYSTEM }
+ 
+-data class ChatMessage(val id: Long, val role: Role, val text: String, val timestampMs: Long = System.currentTimeMillis())
++data class ChatMessage(val id: Long, val role: Role, val text: String, val timestampMs: Long = System.currentTimeMillis(), val detail: String = "")
+ data class PendingConfirm(val prompt: String)
++data class PendingQuestion(val command: String, val question: String, val kind: String = "task", var tries: Int = 0)
+ 
+ data class AssistantUiState(
+     val sessionActive: Boolean = false,
+@@ -104,6 +105,8 @@ data class AssistantUiState(
+     val thinking: Boolean = false,
+     /** One-shot request for the UI to open a sub-screen from chat words. */
+     val openScreen: String? = null,
++    /** Progress line shown while a video is rendering. */
++    val videoProgress: String = "",
+ )
+ 
+ /**
+@@ -166,7 +169,7 @@ class SokhaEngine private constructor(private val app: Application) {
+     private var pendingMemoryAction: Boolean = false
+     private var pendingWipeAll: Boolean = false
+     private var pendingWaSend: Pair<String, String>? = null
+-     private var pendingVideoInstruction: String? = null
++     
+     private var pendingVideoPlan: VideoEditPlan? = null
+     val chatHistoryStore = ChatHistoryStore(app)
+ 
+@@ -229,10 +232,10 @@ class SokhaEngine private constructor(private val app: Application) {
+ 
+     // ---------------------------------------------------------------- messages
+ 
+-    private fun addMessage(role: Role, text: String) {
++    private fun addMessage(role: Role, text: String, detail: String = "") {
+         val clean = text.trim()
+         if (clean.isEmpty()) return
+-        _state.update { s -> s.copy(messages = (s.messages + ChatMessage(++msgId, role, clean)).takeLast(100)) }
++        _state.update { s -> s.copy(messages = (s.messages + ChatMessage(++msgId, role, clean, detail = detail)).takeLast(100)) }
+         chatHistoryStore.save(_state.value.messages)
+     }
+ 
+@@ -553,6 +556,55 @@ class SokhaEngine private constructor(private val app: Application) {
+             return
+         }
+ 
++        // Pending clarifying question from a previous command.
++        if (pendingQuestion != null) {
++            val pq = pendingQuestion!!
++            val low = text.lowercase()
++            val isNewCommand = run {
++                val p = VideoCommandParser.parsePlan(text)
++                p != null && !p.needsQuestion
++            } || (low.contains("ভিডিও") && (low.contains("এডিট") || low.contains("edit") || low.contains("কাট") || low.contains("trim")))
++            if (isNewCommand) {
++                pendingQuestion = null
++                // fall through to normal handling
++            } else if (low.contains("বাতিল") || low.contains("cancel") || low == "না") {
++                pendingQuestion = null
++                addMessage(Role.USER, text)
++                speakThenListen(tr("বাতিল করেছি।", "Cancelled."))
++                return
++            } else {
++                addMessage(Role.USER, text)
++                val combinedAnswer = normalizeVideoAnswer(text)
++                val combined = "${pq.command} $combinedAnswer"
++                if (pq.kind == "video") {
++                    val p = VideoCommandParser.parsePlan(combined)
++                    if (p != null && !p.needsQuestion) {
++                        pendingQuestion = null
++                        runVideoPlan(p, gen)
++                        return
++                    }
++                } else {
++                    // task kind: run unknown task with combined text
++                    if (prefs.hasUsableKey()) {
++                        pendingQuestion = null
++                        scope.launch { runUnknownTask(combined, gen) }
++                        return
++                    } else {
++                        speakThenListen(tr("এই কাজের জন্য জেমিনি কী দরকার। ‘কী’ ট্যাবে বিনামূল্যের কী যোগ করুন।", "This task needs a Gemini key. Add a free key in the Keys tab."))
++                        return
++                    }
++                }
++                pq.tries++
++                if (pq.tries >= 2) {
++                    pendingQuestion = null
++                    speakThenListen(tr("উদাহরণ: ${pq.question} (যেমন: ৫ থেকে ৩০ সেকেন্ড)", "Example: ${pq.question} (e.g. 5 to 30 seconds)"))
++                } else {
++                    speakThenListen(pq.question + tr(" (যেমন: ৫ থেকে ৩০ সেকেন্ড)", " (e.g. 5 to 30 seconds)"))
++                }
++                return
++            }
++        }
++
+         if (pendingMemoryAction) {
+             pendingMemoryAction = false
+             val follow = MemoryPolicy.parseMemoryFollowUp(text)
+@@ -621,27 +673,44 @@ class SokhaEngine private constructor(private val app: Application) {
+         try { taskJournal.add(com.irfan.sokha.task.TaskEntry(id = "t" + System.currentTimeMillis().toString(36), asked = text, atMs = System.currentTimeMillis())) } catch (e: Exception) { }
+ 
+         // Stage 6: Sokha does video editing itself (hands-off), no teaching/macros.
+-        val pendingInstr = pendingVideoInstruction
+-        if (pendingInstr != null) {
+-            pendingVideoInstruction = null
+-            val combined = "$pendingInstr $text"
++        val pendingInstr = pendingQuestion?.command
++        val pendingKind = pendingQuestion?.kind
++        if (pendingInstr != null && pendingKind == "video") {
++            pendingQuestion = null
++            val combined = "$pendingInstr ${normalizeVideoAnswer(text)}"
+             val p = VideoCommandParser.parsePlan(combined)
+             if (p != null && !p.needsQuestion) {
+-                addMessage(Role.USER, text)
+                 runVideoPlan(p, gen)
+                 return
+             }
++            // still unclear -> ask again
++            pendingQuestion = PendingQuestion(command = pendingInstr, question = (p?.question ?: tr("কত সেকেন্ড থেকে কত সেকেন্ড রাখব?", "From which second to which second?")), kind = "video", tries = 1)
++            speakThenListen((p?.question ?: tr("কত সেকেন্ড থেকে কত সেকেন্ড রাখব? (যেমন: ৫ থেকে ৩০ সেকেন্ড)", "From which second to which second? (e.g. 5 to 30 seconds)")))
++            return
+         }
+         val videoPlan = VideoCommandParser.parsePlan(text)
+         if (videoPlan != null) {
+             if (videoPlan.needsQuestion) {
+-                pendingVideoInstruction = text
++                pendingQuestion = PendingQuestion(command = text, question = videoPlan.question ?: tr("আরও তথ্য দিন।", "Please give more details."), kind = "video")
+                 speakThenListen(videoPlan.question ?: tr("আরও তথ্য দিন।", "Please give more details."))
+                 return
+             }
+             runVideoPlan(videoPlan, gen)
+             return
+         }
++
++        // Video creation intent (ভিডিও তৈরি করো): needs a Gemini key; otherwise point to Keys.
++        val lowVideo = text.lowercase()
++        val isCreateVideo = lowVideo.contains("ভিডিও") && (lowVideo.contains("তৈরি") || lowVideo.contains("বানা") || lowVideo.contains("create") || lowVideo.contains("make"))
++        if (isCreateVideo) {
++            if (!prefs.hasUsableKey()) {
++                speakThenListen(tr("এই কাজের জন্য জেমিনি কী দরকার। ‘কী’ ট্যাবে বিনামূল্যের কী যোগ করুন।", "This task needs a Gemini key. Add a free key in the Keys tab."))
++                return
++            }
++            pendingQuestion = PendingQuestion(command = text, question = tr("কী নিয়ে ভিডিও, কত সেকেন্ড?", "What topic, how many seconds?"), kind = "task")
++            speakThenListen(pendingQuestion!!.question)
++            return
++        }
+         val macro = macroStore.find(text)
+         if (macro != null) {
+             speakThenListen(tr("ম্যাক্রো চালাচ্ছি: ${macro.name}", "Running macro: ${macro.name}"))
+@@ -768,6 +837,8 @@ class SokhaEngine private constructor(private val app: Application) {
+     // ---------------------------------------------------------------- timed tasks from notification
+ 
+     private var startupCommand: String? = null
++    private var pendingQuestion: PendingQuestion? = null
++    private val queuedCommands = mutableListOf<String>()
+ 
+     fun setStartupCommand(command: String?) {
+         startupCommand = command
+@@ -778,16 +849,55 @@ class SokhaEngine private constructor(private val app: Application) {
+         injectCommand(command)
+     }
+ 
++    fun isBusy(): Boolean = com.irfan.sokha.job.JobControl.isActive() || _state.value.videoProgress.isNotBlank()
++
++    fun queueCommand(text: String) {
++        addMessage(Role.USER, text)
++        queuedCommands.add(text)
++        addMessage(Role.SYSTEM, tr("এটা কাজ শেষে করব।", "I will do this after the current task."))
++    }
++
++    fun handleJobControlCommand(text: String) {
++        addMessage(Role.USER, text)
++        val low = text.lowercase()
++        when {
++            low.contains("থামাও") || low.contains("stop") -> {
++                com.irfan.sokha.job.JobControl.stop()
++                addMessage(Role.SYSTEM, tr("থামানো হচ্ছে।", "Stopping."))
++            }
++            low.contains("বাতিল") || low.contains("cancel") -> {
++                com.irfan.sokha.job.JobControl.stop()
++                addMessage(Role.SYSTEM, tr("বাতিল করা হচ্ছে।", "Cancelling."))
++            }
++            low.contains("দ্রুত") || low.contains("fast") -> {
++                com.irfan.sokha.job.JobControl.setFastMode(true)
++                addMessage(Role.SYSTEM, tr("দ্রুত মোড চালু।", "Fast mode on."))
++            }
++            else -> {
++                queueCommand(text)
++            }
++        }
++    }
++
++    fun drainQueue() {
++        val q = queuedCommands.toList()
++        queuedCommands.clear()
++        for (c in q) {
++            try { runExternalCommand(c) } catch (e: Exception) { }
++        }
++    }
++
+     /** Called by the UI after the user picks a video for a hands-off edit. */
+     fun onVideoPicked(uri: Uri) {
+         val plan = pendingVideoPlan ?: return
+         pendingVideoPlan = null
+         scope.launch {
+-            _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++            _state.update { it.copy(phase = Phase.THINKING, partial = "", videoProgress = tr("ভিডিও তৈরি হচ্ছে…", "Rendering video…")) }
+             val flow = VideoEditFlow(app)
+             val out = flow.runPlan(uri, plan) { p ->
+-                // progress is reported via chat not state; keep light.
++                _state.update { it.copy(videoProgress = "${p.message.ifBlank { tr("প্রক্রিয়া", "Progress") }} ${p.percent}%") }
+             }
++            _state.update { it.copy(videoProgress = "") }
+             if (out != null) {
+                 addMessage(Role.SOKHA, tr("সম্পন্ন: ${out.absolutePath}", "Done: ${out.absolutePath}"))
+                 speakThenListen(tr("এডিট শেষ। ফাইল: ${out.name}", "Edit done. File: ${out.name}"))
+@@ -795,6 +905,25 @@ class SokhaEngine private constructor(private val app: Application) {
+                 addMessage(Role.SOKHA, tr("এডিট ব্যর্থ হয়েছে।", "Edit failed."))
+                 speakThenListen(tr("এডিট ব্যর্থ।", "Edit failed."))
+             }
++            drainQueue()
++        }
++    }
++
++    private fun normalizeDigitsBn(s: String): String {
++        val map = mapOf('০' to '0', '১' to '1', '২' to '2', '৩' to '3', '৪' to '4', '৫' to '5', '৬' to '6', '৭' to '7', '৮' to '8', '৯' to '9')
++        return s.map { map[it] ?: it }.joinToString("")
++    }
++
++    private fun normalizeVideoAnswer(answer: String): String {
++        val norm = normalizeDigitsBn(answer)
++        val nums = Regex("\\d+").findAll(norm).map { it.value }.toList()
++        val low = answer.lowercase()
++        return when {
++            low.contains("থেকে") && nums.size >= 2 -> "${nums[0]} থেকে ${nums[1]} সেকেন্ড"
++            low.contains("শুরু") && nums.isNotEmpty() -> "০ থেকে ${nums[0]} সেকেন্ড"
++            nums.size == 1 -> "০ থেকে ${nums[0]} সেকেন্ড"
++            nums.size >= 2 -> "${nums[0]} থেকে ${nums[1]} সেকেন্ড"
++            else -> answer
+         }
+     }
+ 
+@@ -1685,7 +1814,8 @@ class SokhaEngine private constructor(private val app: Application) {
+         try { com.irfan.sokha.service.JobVoiceListener.stop() } catch (e: Exception) { }
+         try { com.irfan.sokha.service.WorkOverlayService.hide(app) } catch (e: Exception) { }
+         com.irfan.sokha.job.JobControl.end()
+-        speakThenListen(if (interrupted || aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখো।", "Done. See report."))
++        drainQueue()
++        speakThenListen(if (interrupted || aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখুন।", "Done. See report."))
+     }
+ 
+     private suspend fun runRemember(remembered: String, gen: Long) {
+@@ -1949,14 +2079,15 @@ class SokhaEngine private constructor(private val app: Application) {
+     }
+ 
+     private suspend fun callGemini(turns: List<GeminiClient.Turn>, imageBase64: String?, gen: Long, system: String): Outcome {
+-        val model = prefs.model
+         var attempts = 0
++        var modelRefreshed = false
+         while (attempts < 8) {
+             attempts++
+             if (gen != generation || !_state.value.sessionActive) return Outcome.Error(tr("বাতিল করা হয়েছে।", "Cancelled."))
+             val now = System.currentTimeMillis()
+             val key = KeyRotation.pick(prefs.keys, prefs.currentKeyId, now) ?: return Outcome.Error(rateLimitMessage(prefs.keys, now))
+             prefs.currentKeyId = key.id
++            val model = KeyRotation.chosenModel(key).ifBlank { prefs.model }
+             val res = try {
+                 withContext(Dispatchers.IO) { GeminiClient.generate(key.key, model, system, turns, imageBase64) }
+             } catch (e: Exception) {
+@@ -1983,9 +2114,23 @@ class SokhaEngine private constructor(private val app: Application) {
+                     }
+                     return Outcome.Error(tr("জেমিনি অনুরোধ গ্রহণ করেনি (${res.code})।", "Gemini rejected the request (${res.code})."))
+                 }
+-                res.code == 404 -> return Outcome.Error(
+-                    tr("‘$model’ মডেলটি পাওয়া যায়নি। ‘কী’ ট্যাবে অন্য মডেল বেছে নিন।", "Model ‘$model’ was not found. Pick another model in the Keys tab.")
+-                )
++                res.code == 404 || (GeminiClient.errorMessage(res.body)?.lowercase()?.contains("no longer available") == true) || (GeminiClient.errorMessage(res.body)?.lowercase()?.contains("not found") == true) -> {
++                    if (!modelRefreshed) {
++                        modelRefreshed = true
++                        try {
++                            val models = withContext(Dispatchers.IO) { GeminiClient.listModels(key.key) }
++                            val next = models.firstOrNull { it != model } ?: models.firstOrNull().orEmpty()
++                            prefs.keys = prefs.keys.map {
++                                if (it.id == key.id) it.copy(models = models.ifEmpty { it.models }, model = if (next.isNotBlank()) next else it.model) else it
++                            }
++                        } catch (e: Exception) { }
++                        continue
++                    }
++                    return Outcome.Error(
++                        tr("এই মডেলটা এখন বন্ধ, নতুন মডেল নিচ্ছি।", "This model is closed now, getting a new model.") +
++                            "\n" + tr("বিস্তারিত: ${GeminiClient.errorMessage(res.body)?.take(120) ?: model}", "Detail: ${GeminiClient.errorMessage(res.body)?.take(120) ?: model}")
++                    )
++                }
+                 res.code == -1 -> return Outcome.Error(tr("ইন্টারনেট সংযোগে সমস্যা হচ্ছে।", "There is a network problem."))
+                 res.code >= 500 -> {
+                     prefs.keys = KeyRotation.markRateLimited(prefs.keys, key.id, System.currentTimeMillis(), 15_000)
+@@ -2242,6 +2387,13 @@ class SokhaEngine private constructor(private val app: Application) {
+         val k = ApiKey(id = "k" + System.currentTimeMillis().toString(36) + existing.size, key = cleaned, label = label.trim())
+         prefs.keys = existing + k
+         if (prefs.currentKeyId == null) prefs.currentKeyId = k.id
++        scope.launch {
++            val models = try { withContext(Dispatchers.IO) { GeminiClient.listModels(cleaned) } } catch (e: Exception) { emptyList() }
++            val chosen = models.firstOrNull().orEmpty()
++            prefs.keys = prefs.keys.map {
++                if (it.id == k.id) it.copy(models = models, model = if (chosen.isNotBlank()) chosen else it.model) else it
++            }
++        }
+         return true
+     }
+ 
+@@ -2273,9 +2425,14 @@ class SokhaEngine private constructor(private val app: Application) {
+             } catch (e: Exception) {
+                 -1 to ""
+             }
++            val models = try { withContext(Dispatchers.IO) { GeminiClient.listModels(k.key) } } catch (e: Exception) { emptyList() }
++            val chosen = models.firstOrNull().orEmpty()
+             val msg = when {
+                 res.first == 200 -> {
+                     prefs.keys = KeyRotation.markOk(prefs.keys, k.id)
++                    prefs.keys = prefs.keys.map {
++                        if (it.id == id) it.copy(models = models.ifEmpty { it.models }, model = if (chosen.isNotBlank()) chosen else it.model, status = "ok") else it
++                    }
+                     tr("কাজ করছে ✓", "Works ✓")
+                 }
+                 res.first == -1 -> tr("নেটওয়ার্ক সমস্যা", "Network error")
