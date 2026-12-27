@@ -71,8 +71,8 @@ fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(inner)) {
                 when (screen) {
+                    "dashboard" -> DashboardScreen(engine = engine, lang = lang, onNavigate = { screen = it })
                     "memory" -> MemoryScreen(engine = engine, lang = lang)
-                    "instructions" -> InstructionsScreen(engine = engine, lang = lang)
                     "schedule" -> ScheduleScreen(engine = engine, lang = lang, resumeTick = resumeTick)
                     "task_log" -> TaskLogScreen(engine = engine, lang = lang)
                     "apps" -> AppsScreen(engine = engine, lang = lang, resumeTick = resumeTick)
@@ -106,6 +106,7 @@ fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
 }
 
 private fun screenTitle(screen: String, lang: String): String = when (screen) {
+    "dashboard" -> if (lang == "en") "Dashboard" else "ড্যাশবোর্ড"
     "memory" -> if (lang == "en") "Memory" else "স্মৃতি"
     "instructions" -> if (lang == "en") "Rules" else "নির্দেশনা"
     "schedule" -> if (lang == "en") "Schedule" else "শিডিউল"

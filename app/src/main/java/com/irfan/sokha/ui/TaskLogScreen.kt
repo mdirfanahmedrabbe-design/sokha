@@ -104,6 +104,15 @@ private fun TaskLogCard(t: TaskEntry, lang: String) {
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            if (t.cacheHit) {
+                Text(
+                    text = tr(lang, "ক্যাশ", "Cache"),
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             Text(
                 text = tr(lang, "অবস্থা: ${t.status.ifBlank { "—" }}", "Status: ${t.status.ifBlank { "—" }}"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
