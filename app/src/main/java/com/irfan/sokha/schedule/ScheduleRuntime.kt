@@ -16,6 +16,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.irfan.sokha.MainActivity
+import com.irfan.sokha.assistant.SokhaEngine
 import com.irfan.sokha.briefing.MorningBriefing
 import com.irfan.sokha.R
 import com.irfan.sokha.data.SokhaPrefs
@@ -130,6 +131,11 @@ object TaskNotifier {
         val task = store.markFiredIfDue(taskId, System.currentTimeMillis()) ?: return
         try {
             showNotification(app, task)
+        } catch (e: Exception) {
+        }
+        try {
+            val engine = SokhaEngine.get(app)
+            if (engine.state.value.sessionActive) engine.runExternalCommand(task.command)
         } catch (e: Exception) {
         }
         if (task.repeatDaily && task.enabled) {

@@ -1,0 +1,21 @@
+diff --git a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+index 4d95472..fad9adc 100644
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -618,6 +618,7 @@ class SokhaEngine private constructor(private val app: Application) {
+         }
+ 
+         addMessage(Role.USER, text)
++        try { if (MemoryPolicy.isDurableFact(text)) memoryStore.add(text) } catch (e: Exception) { }
+         try { taskJournal.add(com.irfan.sokha.task.TaskEntry(id = "t" + System.currentTimeMillis().toString(36), asked = text, atMs = System.currentTimeMillis())) } catch (e: Exception) { }
+ 
+         // Stage 6: Sokha does video editing itself (hands-off), no teaching/macros.
+@@ -2092,7 +2093,7 @@ class SokhaEngine private constructor(private val app: Application) {
+         }
+         // Standing instructions + only the relevant memories go into the system prompt (capped, never the whole store).
+         val rules = try { instructionStore.activeTexts() } catch (e: Exception) { emptyList() }
+-        val memoryLines = try { MemoryPolicy.promptLines(memoryStore.items(), userText, prefs.lightMode) } catch (e: Exception) { emptyList() }
++        val memoryLines = try { MemoryPolicy.memoryDigest(memoryStore.items(), memoryStore.sessions(), userText, prefs.lightMode) } catch (e: Exception) { emptyList() }
+         val system = PromptBuilder.systemPrompt(prefs.language, prefs.screenshotEnabled, prefs.lightMode, rules, memoryLines)
+         // Only the last few turns go to Gemini, compressed and capped (less tokens, less memory).
+         val turns = HistoryPolicy.prepare(history).toMutableList()

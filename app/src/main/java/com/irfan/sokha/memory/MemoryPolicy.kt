@@ -102,6 +102,40 @@ object MemoryPolicy {
         return CATEGORY_GENERAL
     }
 
+    /** True when the text is a durable fact worth saving on its own (name, phone, routine, preference, standing task). */
+    fun isDurableFact(text: String): Boolean {
+        val s = OfflineCommandParser.normalize(text).lowercase()
+        if (s.length < 4) return false
+        if (s.contains("?") || s.contains("কী") || s.contains("what") || s.contains("কেমন")) return false
+        val durable = listOf(
+            "আমার", "নাম", "ফোন", "নম্বর", "ইমেইল", "ঠিকানা", "রুটিন", "প্রতিদিন", "পছন্দ", "রোজ",
+            "name", "phone", "number", "email", "address", "routine", "every day", "daily", "prefer",
+            "অ্যাকাউন্ট", "account",
+        )
+        return durable.any { s.contains(it) }
+    }
+
+    /** Compact digest for a prompt: relevant facts plus the last few task outcomes. */
+    fun memoryDigest(
+        items: List<MemoryEntry>,
+        sessions: List<SessionSummary>,
+        query: String,
+        lightMode: Boolean,
+    ): List<String> {
+        val out = promptLines(items, query, lightMode).toMutableList()
+        val maxChars = if (lightMode) LIGHT_PROMPT_MEMORY_CHARS else NORMAL_PROMPT_MEMORY_CHARS
+        var used = out.sumOf { it.length + 2 }
+        for (s in sessions.sortedByDescending { it.atMs }.take(5)) {
+            val t = capSessionText(s.text)
+            if (t.isBlank()) continue
+            val line = "Task outcome: $t"
+            if (used + line.length > maxChars) break
+            out.add(line)
+            used += line.length
+        }
+        return out
+    }
+
     fun tokens(text: String): Set<String> {
         val norm = OfflineCommandParser.normalize(text)
         val out = HashSet<String>()
