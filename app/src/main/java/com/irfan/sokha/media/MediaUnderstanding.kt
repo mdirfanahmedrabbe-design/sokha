@@ -46,10 +46,16 @@ class MediaUnderstanding(private val context: Context, private val prefs: SokhaP
         val key = com.irfan.sokha.ai.KeyRotation.pick(prefs.keys, prefs.currentKeyId, System.currentTimeMillis()) ?: return "জেমিনি কী সেট করা নেই, তাই অফলাইনে শুধু এটি একটি ভিডিও ফাইল বলা যায়।"
         val frames = sampleFrames(uri)
         if (frames.isEmpty()) return "ভিডিও পড়া যায়নি।"
-        // Send first frame only (client supports one image).
-        val frame = frames.first()
-        val turns = listOf(GeminiClient.Turn("user", "এই ভিডিওর ফ্রেম দেখে বাংলায় সংক্ষেপে বলো: কী দেখা যাচ্ছে, মানুষ ও বস্তু, এবং কথা থাকলে তা।"))
-        val res = GeminiClient.generate(key.key, prefs.model, "You are a helpful assistant. Answer in Bengali.", turns, frame, 45_000)
-        return GeminiClient.extractText(res.body)?.trim() ?: "বর্ণনা পাওয়া যায়নি।"
+        val out = StringBuilder()
+        frames.take(4).forEachIndexed { i, frame ->
+            val turns = listOf(GeminiClient.Turn("user", "এই ভিডিওর ${i + 1} নম্বর ফ্রেম দেখে বাংলায় সংক্ষেপে বলো: কী দেখা যাচ্ছে, মানুষ ও বস্তু, এবং কথা থাকলে তা।"))
+            val res = GeminiClient.generate(key.key, prefs.model, "You are a helpful assistant. Answer in Bengali.", turns, frame, 45_000)
+            val ans = GeminiClient.extractText(res.body)?.trim()
+            if (!ans.isNullOrBlank()) {
+                if (out.isNotEmpty()) out.append("\n")
+                out.append(ans)
+            }
+        }
+        return if (out.isBlank()) "বর্ণনা পাওয়া যায়নি।" else out.toString()
     }
 }

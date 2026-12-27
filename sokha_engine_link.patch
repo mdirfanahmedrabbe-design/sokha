@@ -1,0 +1,152 @@
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt	2026-12-27 17:38:14.160411878 +0000
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt	2026-12-27 17:38:17.464944700 +0000
+@@ -56,6 +56,9 @@
+  import android.net.Uri
+ import com.irfan.sokha.video.VideoCommandParser
+ import com.irfan.sokha.video.VideoEditFlow
++import com.irfan.sokha.link.LinkReader
++import com.irfan.sokha.link.LinkResult
++import com.irfan.sokha.media.MediaUnderstanding
+ import com.irfan.sokha.video.VideoEditPlan
+ import com.irfan.sokha.voice.Emotion
+ import com.irfan.sokha.voice.EmotionPolicy
+@@ -160,6 +163,8 @@
+     val automationStore by lazy { AutomationStore(app) }
+         val customToolStore by lazy { CustomToolStore(app) }
+     val agentOrchestrator by lazy { AgentOrchestrator(GeminiAgentGateway(prefs), auditLog, taskJournal, memoryStore, this) }
++    val linkReader by lazy { LinkReader(app) }
++    val mediaUnderstanding by lazy { MediaUnderstanding(app, prefs) }
+     private val _lastTeamResult = MutableStateFlow<TeamResult?>(null)
+     val lastTeamResult: StateFlow<TeamResult?> = _lastTeamResult.asStateFlow()
+     fun setLastTeamResult(r: TeamResult?) { _lastTeamResult.value = r }
+@@ -475,7 +480,8 @@
+         val text = raw.trim()
+         if (text.isEmpty() || !_state.value.sessionActive) { scheduleListen(500); return }
+         val gen = generation
+-
++        // A new user turn invalidates cached agent summaries.
++        try { agentOrchestrator.clearCache() } catch (e: Exception) { }
+         val pending = _state.value.pendingConfirm
+         if (pending != null) {
+             when {
+@@ -670,6 +676,59 @@
+             return
+         }
+ 
++        // Link reader: fetch a pasted link or "এই লিংকটা দেখো".
++        val urlRegex = Regex("https?://\\S+")
++        val foundUrl = urlRegex.find(text)?.value?.trimEnd('.', ',', ')', ']', '"', '\'')
++        val asksLink = foundUrl != null || text.contains("লিংক") || text.contains("link", ignoreCase = true)
++        if (asksLink && foundUrl != null) {
++            addMessage(Role.USER, text)
++            try { taskJournal.add(com.irfan.sokha.task.TaskEntry(id = "t" + System.currentTimeMillis().toString(36), asked = text, atMs = System.currentTimeMillis())) } catch (e: Exception) { }
++            scope.launch {
++                _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++                val res = try { linkReader.read(foundUrl) } catch (e: Exception) { null }
++                if (res == null) {
++                    speakThenListen(tr("লিংক পড়া যায়নি।", "Could not read the link."))
++                    return@launch
++                }
++                if (res.offline) {
++                    addMessage(Role.SOKHA, res.summary)
++                    speakThenListen(res.summary)
++                    return@launch
++                }
++                val card = tr("শিরোনাম: ${res.title}\nসারসংক্ষেপ: ${res.summary}\nসূত্র: ${res.source}",
++                    "Title: ${res.title}\nSummary: ${res.summary}\nSource: ${res.source}")
++                addMessage(Role.SOKHA, card)
++                when (res.kind) {
++                    "form" -> {
++                        val fields = res.fields.joinToString(", ")
++                        speakThenListen(tr("এটি একটি ফর্ম। ক্ষেত্র: $fields। পূরণ করতে বলুন।", "This is a form. Fields: $fields. Say to fill."))
++                    }
++                    "file", "video" -> {
++                        speakThenListen(tr("এটি একটি ${res.kind} ফাইল। ডাউনলোড করতে বলুন।", "This is a ${res.kind} file. Say download."))
++                    }
++                    else -> {
++                        val q = text.replace(foundUrl, "").trim()
++                        if (q.isNotBlank() && prefs.hasUsableKey()) {
++                            scope.launch {
++                                try {
++                                    val key = com.irfan.sokha.ai.KeyRotation.pick(prefs.keys, prefs.currentKeyId, System.currentTimeMillis())
++                                    if (key != null) {
++                                        val turns = listOf(com.irfan.sokha.ai.GeminiClient.Turn("user", "পাঠ্য:\n${res.summary}\n\nপ্রশ্ন: $q"))
++                                        val r = com.irfan.sokha.ai.GeminiClient.generate(key.key, prefs.model, "You are a helpful assistant. Answer in Bengali.", turns, null, 45_000)
++                                        val ans = com.irfan.sokha.ai.GeminiClient.extractText(r.body)?.trim()
++                                        if (!ans.isNullOrBlank()) speakThenListen(ans) else speakThenListen(res.summary.take(400))
++                                    } else speakThenListen(res.summary.take(400))
++                                } catch (e: Exception) { speakThenListen(res.summary.take(400)) }
++                            }
++                        } else {
++                            speakThenListen(res.summary.take(400))
++                        }
++                    }
++                }
++            }
++            return
++        }
++
+         addMessage(Role.USER, text)
+         try { if (MemoryPolicy.isDurableFact(text)) memoryStore.add(text) } catch (e: Exception) { }
+         try { taskJournal.add(com.irfan.sokha.task.TaskEntry(id = "t" + System.currentTimeMillis().toString(36), asked = text, atMs = System.currentTimeMillis())) } catch (e: Exception) { }
+@@ -910,6 +969,60 @@
+             drainQueue()
+         }
+     }
++
++    /** Called by the UI after the user picks a photo. Describes it via Gemini when a key exists. */
++    fun onPhotoPicked(uri: Uri) {
++        scope.launch {
++            _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++            if (!mediaUnderstanding.hasKey()) {
++                addMessage(Role.SOKHA, mediaUnderstanding.offlineCapabilities())
++                speakThenListen(mediaUnderstanding.offlineCapabilities())
++                return@launch
++            }
++            val frames = mediaUnderstanding.sampleFrames(uri, stepSeconds = 1, maxFrames = 1)
++            val frame = frames.firstOrNull()
++            val key = com.irfan.sokha.ai.KeyRotation.pick(prefs.keys, prefs.currentKeyId, System.currentTimeMillis())
++            if (key == null || frame == null) {
++                addMessage(Role.SOKHA, tr("ছবি পড়া যায়নি।", "Could not read the photo."))
++                speakThenListen(tr("ছবি পড়া যায়নি।", "Could not read the photo."))
++                return@launch
++            }
++            val turns = listOf(com.irfan.sokha.ai.GeminiClient.Turn("user", "এই ছবিটি দেখে বাংলায় বলো: কী আছে, মানুষ ও বস্তু, এবং কথা থাকলে তা।"))
++            val res = com.irfan.sokha.ai.GeminiClient.generate(key.key, prefs.model, "You are a helpful assistant. Answer in Bengali.", turns, frame, 45_000)
++            val ans = com.irfan.sokha.ai.GeminiClient.extractText(res.body)?.trim()
++            val reply = ans ?: tr("বর্ণনা পাওয়া যায়নি।", "No description.")
++            addMessage(Role.SOKHA, reply)
++            speakThenListen(reply)
++            drainQueue()
++        }
++    }
++
++    /** Called by the UI after the user picks an audio file. */
++    fun onAudioPicked(uri: Uri) {
++        scope.launch {
++            _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++            if (!mediaUnderstanding.hasKey()) {
++                addMessage(Role.SOKHA, mediaUnderstanding.offlineCapabilities())
++                speakThenListen(mediaUnderstanding.offlineCapabilities())
++                return@launch
++            }
++            val reply = tr("অডিও ট্রান্সক্রিপশন এখনও সমর্থিত নয়।", "Audio transcription is not supported yet.")
++            addMessage(Role.SOKHA, reply)
++            speakThenListen(reply)
++            drainQueue()
++        }
++    }
++
++    /** Called by the UI after the user picks a video to describe (not edit). */
++    fun onVideoDescribePicked(uri: Uri) {
++        scope.launch {
++            _state.update { it.copy(phase = Phase.THINKING, partial = "") }
++            val reply = mediaUnderstanding.describeVideo(uri)
++            addMessage(Role.SOKHA, reply)
++            speakThenListen(reply)
++            drainQueue()
++        }
++    }
+ 
+     private fun normalizeDigitsBn(s: String): String {
+         val map = mapOf('০' to '0', '১' to '1', '২' to '2', '৩' to '3', '৪' to '4', '৫' to '5', '৬' to '6', '৭' to '7', '৮' to '8', '৯' to '9')
