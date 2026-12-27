@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.lightColorScheme
 import com.irfan.sokha.agent.TeamResult
 import com.irfan.sokha.assistant.ChatMessage
@@ -95,9 +97,10 @@ fun ChatScreen(
     )
     val greyText = Color(0xFF9E9E9E)
     val darkText = Color(0xFF1A1A1A)
-    var input by remember { mutableStateOf("") }
+    var inputState by rememberSaveable(stateSaver = ChatInputStateSaver) { mutableStateOf(ChatInputState()) }
+    val input = inputState.text
     var menuExpanded by remember { mutableStateOf(false) }
-    var wasListening by remember { mutableStateOf(false) }
+    var wasListening by rememberSaveable { mutableStateOf(false) }
     var inputFocused by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val lastTeam by engine.lastTeamResult.collectAsState()
@@ -113,14 +116,12 @@ fun ChatScreen(
         }
     }
     LaunchedEffect(state.partial) {
-        if (state.phase == Phase.LISTENING && state.partial.isNotBlank()) input = state.partial
+        inputState = inputState.partialReceived(state.partial, state.phase == Phase.LISTENING)
     }
     LaunchedEffect(state.phase) {
-        if (state.phase == Phase.LISTENING) wasListening = true
-        if (state.phase == Phase.IDLE && wasListening) {
-            wasListening = false
-            input = ""
-        }
+        val (newState, newWasListening) = inputState.phaseChanged(state.phase, wasListening)
+        inputState = newState
+        wasListening = newWasListening
     }
 
     MaterialTheme(colorScheme = lightScheme) {
@@ -305,7 +306,7 @@ fun ChatScreen(
                         }
                         OutlinedTextField(
                             value = input,
-                            onValueChange = { input = it },
+                            onValueChange = { inputState = inputState.typed(it) },
                             modifier = Modifier
                                 .weight(1f)
                                 .onFocusChanged { inputFocused = it.isFocused },
@@ -339,7 +340,7 @@ fun ChatScreen(
                         .clickable {
                             val t = input.trim()
                             if (t.isEmpty()) return@clickable
-                            input = ""
+                            inputState = inputState.sent()
                             if (engine.isBusy()) {
                                 val low = t.lowercase()
                                 if (low.contains("থামাও") || low.contains("stop") || low.contains("বাতিল") || low.contains("cancel") || low.contains("দ্রুত") || low.contains("fast")) {
