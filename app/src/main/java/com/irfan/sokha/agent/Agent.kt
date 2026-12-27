@@ -27,6 +27,7 @@ data class AgentRun(
     val output: String,
     val success: Boolean,
     val error: String? = null,
+    val cached: Boolean = false,
 )
 
 data class TeamResult(
@@ -171,10 +172,16 @@ class AgentOrchestrator(
     private val taskJournal: TaskJournal? = null,
     private val memoryStore: MemoryStore? = null,
     private val engine: SokhaEngine? = null,
+    private val summaryCache: AgentSummaryCache = AgentSummaryCache(),
 ) {
     var lastResult: TeamResult? = null
+    private var lastTask: String? = null
+    val cache: AgentSummaryCache get() = summaryCache
+
+    fun clearCache() = summaryCache.clear()
 
     suspend fun run(task: String, singleAgentName: String? = null, force: Boolean = false, sharedContext: String = ""): TeamResult {
+        if (lastTask != task) { summaryCache.clear(); lastTask = task }
         val start = System.currentTimeMillis()
         val agents = if (!singleAgentName.isNullOrBlank()) {
             AgentCatalog.find(singleAgentName)?.let { listOf(it) } ?: AgentCatalog.select(task, 3)
@@ -190,27 +197,39 @@ class AgentOrchestrator(
 
         val runs = mutableListOf<AgentRun>()
         val missing = mutableListOf<String>()
+        var anyCacheHit = false
         for (agent in finalAgents) {
             var output = ""
             var success = false
             var error: String? = null
-            repeat(2) { attempt ->
-                if (success) return@repeat
-                try {
-                    output = gateway.runAgent(agent, task, sharedContext)
-                    success = true
-                } catch (e: Exception) {
-                    error = e.message ?: "error"
-                    if (attempt == 0) try { kotlinx.coroutines.delay(300) } catch (ex: Exception) { }
+            var cached = false
+            val cacheKey = agent.id + "\u0001" + task + "\u0001" + sharedContext
+            val hit = summaryCache.get(cacheKey)
+            if (hit != null) {
+                output = hit
+                success = true
+                cached = true
+                anyCacheHit = true
+            } else {
+                repeat(2) { attempt ->
+                    if (success) return@repeat
+                    try {
+                        output = gateway.runAgent(agent, task, sharedContext)
+                        success = true
+                    } catch (e: Exception) {
+                        error = e.message ?: "error"
+                        if (attempt == 0) try { kotlinx.coroutines.delay(300) } catch (ex: Exception) { }
+                    }
                 }
+                if (success) summaryCache.put(cacheKey, output)
             }
             if (!success) missing.add(agent.nameBn)
-            runs.add(AgentRun(agent, output, success, error))
+            runs.add(AgentRun(agent, output, success, error, cached))
             try { auditLog?.append("agent_run", "${agent.id} ${agent.nameBn}: ${if (success) output.take(80) else "failed: $error"}") } catch (e: Exception) { }
         }
         val finalAnswer = try { gateway.merge(task, runs) } catch (e: Exception) { localMerge(task, runs) }
         val duration = System.currentTimeMillis() - start
-        try { taskJournal?.update(taskEntryId, result = finalAnswer, durationMs = duration, errors = missing.joinToString(", "), status = if (missing.isEmpty()) "done" else "partial") } catch (e: Exception) { }
+        try { taskJournal?.update(taskEntryId, result = finalAnswer, durationMs = duration, errors = missing.joinToString(", "), status = if (missing.isEmpty()) "done" else "partial", cacheHit = anyCacheHit) } catch (e: Exception) { }
         try { memoryStore?.add("Team result for $task: $finalAnswer", source = "agent-team", tag = "team", agentId = "team") } catch (e: Exception) { }
         val result = TeamResult(task = task, agents = finalAgents, runs = runs, finalAnswer = finalAnswer, missing = missing, durationMs = duration)
         lastResult = result

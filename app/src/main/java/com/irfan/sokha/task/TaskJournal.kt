@@ -14,6 +14,7 @@ data class TaskEntry(
     val errors: String = "",
     val fix: String = "",
     val status: String = "",
+    val cacheHit: Boolean = false,
     val atMs: Long = System.currentTimeMillis(),
 )
 
@@ -47,7 +48,7 @@ class TaskJournal(context: Context) {
     }
 
     @Synchronized
-    fun update(id: String, result: String = "", durationMs: Long = 0L, errors: String = "", fix: String = "", status: String = ""): Boolean {
+    fun update(id: String, result: String = "", durationMs: Long = 0L, errors: String = "", fix: String = "", status: String = "", cacheHit: Boolean = false): Boolean {
         val items = load().toMutableList()
         val idx = items.indexOfFirst { it.id == id }
         if (idx < 0) return false
@@ -58,6 +59,7 @@ class TaskJournal(context: Context) {
             errors = if (errors.isBlank()) old.errors else errors,
             fix = if (fix.isBlank()) old.fix else fix,
             status = if (status.isBlank()) old.status else status,
+            cacheHit = cacheHit || old.cacheHit,
         )
         persist(items)
         return true
@@ -102,9 +104,9 @@ class TaskJournal(context: Context) {
 
     companion object {
         fun tasksToJson(items: List<TaskEntry>): String {
-            val arr = JSONArray()
+            val arr = org.json.JSONArray()
             for (t in items) {
-                arr.put(JSONObject()
+                arr.put(org.json.JSONObject()
                     .put("id", t.id)
                     .put("asked", t.asked)
                     .put("plan", t.plan)
@@ -113,6 +115,7 @@ class TaskJournal(context: Context) {
                     .put("errors", t.errors)
                     .put("fix", t.fix)
                     .put("status", t.status)
+                    .put("cacheHit", t.cacheHit)
                     .put("atMs", t.atMs))
             }
             return arr.toString()
@@ -121,7 +124,7 @@ class TaskJournal(context: Context) {
         fun tasksFromJson(raw: String): List<TaskEntry> {
             if (raw.isBlank()) return emptyList()
             return try {
-                val arr = JSONArray(raw)
+                val arr = org.json.JSONArray(raw)
                 val out = mutableListOf<TaskEntry>()
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
@@ -136,6 +139,7 @@ class TaskJournal(context: Context) {
                         errors = o.optString("errors", ""),
                         fix = o.optString("fix", ""),
                         status = o.optString("status", ""),
+                        cacheHit = o.optBoolean("cacheHit", false),
                         atMs = o.optLong("atMs", 0L),
                     ))
                 }
