@@ -55,7 +55,7 @@ fun MemoryScreen(engine: SokhaEngine, lang: String) {
     ) {
         item {
             Text(
-                text = tr(lang, "মেমরি", "Memory"),
+                text = tr(lang, "স্মৃতি", "Memory"),
                 color = MaterialTheme.colorScheme.primary,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
@@ -66,8 +66,8 @@ fun MemoryScreen(engine: SokhaEngine, lang: String) {
                 Text(
                     text = tr(
                         lang,
-                        "সখা আপনার কথা মনে রাখে — সবকিছু এই ফোনেই থাকে, কোনো সার্ভারে যায় না। প্রতিটি উত্তরের আগে শুধু দরকারি অংশটুকুই (হালকা মোডে সর্বোচ্চ ৮০০ অক্ষর) পাঠানো হয়।\n\nকথায় বলুন: “মনে রাখো আমার বোনের নাম রিতা”। এখানে দেখতে, এডিট করতে, পিন করতে আর মুছতে পারবেন। সর্বোচ্চ ${MemoryPolicy.MAX_MEMORIES}টি মেমরি ও ${MemoryPolicy.MAX_SESSIONS}টি সেশন সারাংশ রাখা হয়।",
-                        "Sokha remembers what you tell it — everything stays on this phone and never goes to a server. Before each reply only the relevant part (at most 800 characters in light mode) is sent. Say “মনে রাখো আমার বোনের নাম রিতা” to save a fact. You can see, edit, pin and delete memories here. Up to ${MemoryPolicy.MAX_MEMORIES} memories and ${MemoryPolicy.MAX_SESSIONS} session summaries are kept.",
+                        "সখা আপনার কথা মনে রাখে — সবকিছু এই ফোনেই থাকে, কোনো সার্ভারে যায় না। প্রতিটি উত্তরের আগে শুধু দরকারি অংশটুকুই (হালকা মোডে সর্বোচ্চ ৮০০ অক্ষর) পাঠানো হয়।\n\nকথায় বলুন: “মনে রাখো আমার বোনের নাম রিতা”। এখানে দেখতে, এডিট করতে, পিন করতে আর মুছতে পারবেন। সর্বোচ্চ ${MemoryPolicy.MAX_MEMORIES}টি মেমরি ও ${MemoryPolicy.MAX_SESSIONS}টি সেশন সারাংশ রাখা হয়।\n\nচ্যাট ক্লিয়ার করলেও ব্যক্তিগত মেমরি (নাম, ফোন, রুটিন) থাকে।",
+                        "Sokha remembers what you tell it — everything stays on this phone and never goes to a server. Before each reply only the relevant part (at most 800 characters in light mode) is sent. Say “মনে রাখো আমার বোনের নাম রিতা” to save a fact. You can see, edit, pin and delete memories here. Up to ${MemoryPolicy.MAX_MEMORIES} memories and ${MemoryPolicy.MAX_SESSIONS} session summaries are kept.\n\nClearing the chat keeps your personal facts (name, phone, routine).",
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,

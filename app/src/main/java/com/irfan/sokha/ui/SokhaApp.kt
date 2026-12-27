@@ -74,6 +74,7 @@ fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
                     "memory" -> MemoryScreen(engine = engine, lang = lang)
                     "instructions" -> InstructionsScreen(engine = engine, lang = lang)
                     "schedule" -> ScheduleScreen(engine = engine, lang = lang, resumeTick = resumeTick)
+                    "task_log" -> TaskLogScreen(engine = engine, lang = lang)
                     "apps" -> AppsScreen(engine = engine, lang = lang, resumeTick = resumeTick)
                     "vault" -> VaultScreen(engine = engine, lang = lang)
                     "keys" -> KeysScreen(engine = engine, lang = lang)
@@ -105,9 +106,10 @@ fun SokhaRoot(engine: SokhaEngine, onStartRequested: () -> Unit) {
 }
 
 private fun screenTitle(screen: String, lang: String): String = when (screen) {
-    "memory" -> if (lang == "en") "Memory" else "মেমরি"
+    "memory" -> if (lang == "en") "Memory" else "স্মৃতি"
     "instructions" -> if (lang == "en") "Rules" else "নির্দেশনা"
-    "schedule" -> if (lang == "en") "Schedule" else "সময়সূচি"
+    "schedule" -> if (lang == "en") "Schedule" else "শিডিউল"
+    "task_log" -> if (lang == "en") "Task log" else "টাস্ক লগ"
     "apps" -> if (lang == "en") "Apps" else "অ্যাপ"
     "vault" -> if (lang == "en") "Vault" else "ভল্ট"
     "keys" -> if (lang == "en") "Keys" else "কী"
