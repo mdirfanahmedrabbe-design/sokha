@@ -28,6 +28,9 @@ jobs:
           if [ -f fix_testkey.py ]; then
             python3 fix_testkey.py
           fi
+          if [ -f sokha_engine_thinking.patch ]; then
+            patch -p1 < sokha_engine_thinking.patch
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4

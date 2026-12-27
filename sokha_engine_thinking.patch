@@ -1,0 +1,89 @@
+diff --git a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+index 3b4f895..711e9fd 100644
+--- a/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
++++ b/app/src/main/java/com/irfan/sokha/assistant/SokhaEngine.kt
+@@ -291,6 +291,7 @@ class SokhaEngine private constructor(private val app: Application) {
+                 stepTotal = AgentLoopPolicy.MAX_STEPS,
+                 sessionEndsAtMs = System.currentTimeMillis() + prefs.sessionMinutes * 60_000L,
+                 languageTag = currentLanguageTag(),
++                thinking = false,
+             )
+         }
+         AssistantFgs.start(app, projectionData)
+@@ -361,7 +362,7 @@ class SokhaEngine private constructor(private val app: Application) {
+         history = mutableListOf()
+         visionDisabled = false
+         visionOomNotified = false
+-        _state.update { it.copy(sessionActive = false, phase = Phase.IDLE, partial = "", pendingConfirm = null, sessionEndsAtMs = 0L, step = 0) }
++        _state.update { it.copy(sessionActive = false, phase = Phase.IDLE, partial = "", pendingConfirm = null, sessionEndsAtMs = 0L, step = 0, thinking = false, planText = "") }
+         addMessage(Role.SYSTEM, reason ?: tr("সেশন বন্ধ হয়েছে।", "Session stopped."))
+         // Stops the foreground service; onDestroy removes the notification (also after the 10-minute timer).
+         AssistantFgs.stop(app)
+@@ -1714,7 +1715,7 @@ class SokhaEngine private constructor(private val app: Application) {
+         val res = callGemini(turns, null, gen, system)
+         val planText = when (res) {
+             is Outcome.Ok -> res.text
+-            is Outcome.Error -> { speakThenListen(res.message); return }
++            is Outcome.Error -> { _state.update { it.copy(thinking = false, planText = "") }; speakThenListen(res.message); return }
+         }
+         // Handle explicit ask.
+         try {
+@@ -1728,6 +1729,7 @@ class SokhaEngine private constructor(private val app: Application) {
+         } catch (e: Exception) { }
+         var steps = TaskRunnerPolicy.parsePlan(planText)
+         if (steps.isEmpty()) {
++            _state.update { it.copy(thinking = false, planText = "") }
+             speakThenListen(tr("প্ল্যান পাওয়া যায়নি।", "No plan found."))
+             return
+         }
+@@ -1814,6 +1816,7 @@ class SokhaEngine private constructor(private val app: Application) {
+         try { com.irfan.sokha.service.JobVoiceListener.stop() } catch (e: Exception) { }
+         try { com.irfan.sokha.service.WorkOverlayService.hide(app) } catch (e: Exception) { }
+         com.irfan.sokha.job.JobControl.end()
++        _state.update { it.copy(thinking = false, planText = "", step = 0) }
+         drainQueue()
+         speakThenListen(if (interrupted || aborted) tr("কাজ থামিয়েছি। রিপোর্ট দেখুন।", "Stopped. See report.") else tr("কাজ শেষ। রিপোর্ট দেখুন।", "Done. See report."))
+     }
+@@ -2203,15 +2206,18 @@ class SokhaEngine private constructor(private val app: Application) {
+         _state.update { it.copy(phase = Phase.THINKING, partial = "", thinking = true, planText = "") }
+         val text = userText.trim()
+         if (text.isEmpty()) {
++            _state.update { it.copy(thinking = false, planText = "") }
+             speakThenListen(tr("কাজ বলুন।", "Say the task."))
+             return
+         }
+         if (!prefs.hasUsableKey()) {
++            _state.update { it.copy(thinking = false, planText = "") }
+             speakThenListen(tr("এই কাজের জন্য জেমিনি কী দরকার। ‘কী’ ট্যাবে বিনামূল্যের কী যোগ করুন।", "This task needs a Gemini key. Add a free key in the Keys tab."))
+             return
+         }
+         // Ask one short Bengali question when the request is unclear.
+         if (text.length < 4) {
++            _state.update { it.copy(thinking = false, planText = "") }
+             speakThenListen(tr("আরও স্পষ্ট করে বলুন।", "Please say it more clearly."))
+             return
+         }
+@@ -2222,6 +2228,7 @@ class SokhaEngine private constructor(private val app: Application) {
+             val reply = result.finalAnswer
+             speakThenListen(reply.ifBlank { tr("কোনো টুল চলেনি, তাই কাজ সম্পন্ন হয়নি।", "No tool ran, so the task did not finish.") })
+         } catch (e: Exception) {
++            _state.update { it.copy(thinking = false, planText = "") }
+             speakThenListen(tr("কাজটি সম্পন্ন করা যায়নি।", "The task could not be completed."))
+         }
+         try { clearLargeTaskContext() } catch (e: Exception) { }
+@@ -2232,6 +2239,7 @@ class SokhaEngine private constructor(private val app: Application) {
+         _state.update { it.copy(phase = Phase.THINKING, partial = "", thinking = true, planText = "") }
+         val now = System.currentTimeMillis()
+         if (KeyRotation.pick(prefs.keys, prefs.currentKeyId, now) == null) {
++            _state.update { it.copy(thinking = false, planText = "") }
+             speakThenListen(rateLimitMessage(prefs.keys, now))
+             return
+         }
+@@ -2291,6 +2299,7 @@ class SokhaEngine private constructor(private val app: Application) {
+             turns.add(GeminiClient.Turn("user", content))
+             val outcome = callGemini(turns, image, gen, system)
+             if (outcome is Outcome.Error) {
++                _state.update { it.copy(thinking = false, planText = "") }
+                 if (gen == generation && _state.value.sessionActive) speakThenListen(outcome.message)
+                 return
+             }
